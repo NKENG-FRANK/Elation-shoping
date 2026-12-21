@@ -13,6 +13,7 @@ import type {
 interface ReportingViewProps {
   currency: string;
   receipts: Array<Receipt<EmployeeReceiptItem> | Receipt<OwnerReceiptItem>>;
+  refreshKey?: string;
   onViewReceipt: (
     receipt: Receipt<EmployeeReceiptItem> | Receipt<OwnerReceiptItem>
   ) => void;
@@ -21,6 +22,7 @@ interface ReportingViewProps {
 export function ReportingView({
   currency,
   receipts,
+  refreshKey = "",
   onViewReceipt,
 }: ReportingViewProps) {
   const { locale, t } = useI18n();
@@ -32,8 +34,8 @@ export function ReportingView({
   const [endDate, setEndDate] = useState("");
   const [report, setReport] = useState<ReportingResponse | null>(null);
   const [loadedKey, setLoadedKey] = useState<string>("");
-  const currentKey = `${month}-${year}-${startDate}-${endDate}`;
-  const loading = loadedKey !== currentKey;
+  const currentKey = `${month}-${year}-${startDate}-${endDate}-${refreshKey}`;
+  const loading = loadedKey === "";
 
   const fmt = (amount: number) => `${currency}${Number(amount || 0).toFixed(2)}`;
 
@@ -53,14 +55,14 @@ export function ReportingView({
           setReport(data);
         }
       } finally {
-        if (!cancelled) setLoadedKey(`${month}-${year}-${startDate}-${endDate}`);
+        if (!cancelled) setLoadedKey(currentKey);
       }
     }
     void load();
     return () => {
       cancelled = true;
     };
-  }, [month, year, startDate, endDate]);
+  }, [month, year, startDate, endDate, currentKey]);
 
   const years = Array.from({ length: 6 }, (_, i) => now.getUTCFullYear() - i);
 

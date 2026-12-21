@@ -4,12 +4,14 @@ import { useState, type ChangeEvent, type FormEvent } from "react";
 import {
   Archive,
   Camera,
+  ImagePlus,
   Loader2,
   Package,
   Plus,
   Printer,
   ShieldCheck,
   Trash2,
+  X,
 } from "lucide-react";
 import { BarcodeCanvas } from "@/components/BarcodeCanvas";
 import { BarcodeLabelModal } from "@/components/BarcodeLabelModal";
@@ -73,6 +75,7 @@ export function InventoryView({
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = "";
   };
 
   const handleCreate = async (e: FormEvent) => {
@@ -195,34 +198,64 @@ export function InventoryView({
             <label className="block text-xs font-medium text-neutral-600 uppercase tracking-wider">
               {t("inv.photoLabel")}
             </label>
-            <label
-              htmlFor="prod-image-input"
-              className="cursor-pointer flex flex-col items-center justify-center h-40 border-2 border-dashed border-neutral-300 rounded-xl bg-neutral-50 hover:bg-neutral-100 transition overflow-hidden relative"
-            >
+            <div className="flex flex-col items-center justify-center h-36 border-2 border-dashed border-neutral-300 rounded-xl bg-neutral-50 overflow-hidden relative">
               {imageUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={imageUrl}
-                  alt="Product preview"
-                  className="w-full h-full object-cover"
-                />
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={imageUrl}
+                    alt="Product preview"
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setImageUrl("")}
+                    title={t("inv.removePhoto")}
+                    aria-label={t("inv.removePhoto")}
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center transition"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </>
               ) : (
-                <div className="text-center p-3">
-                  <Camera className="w-6 h-6 mx-auto text-neutral-400 mb-1" />
-                  <span className="text-xs font-medium text-neutral-600">
-                    {t("inv.tapCamera")}
-                  </span>
-                  <span className="block text-[10px] text-neutral-400 mt-0.5">
-                    {t("inv.orUpload")}
+                <div className="text-center p-3 text-neutral-400">
+                  <Camera className="w-6 h-6 mx-auto mb-1" />
+                  <span className="text-[11px] font-medium text-neutral-500">
+                    {t("inv.photoLabel")}
                   </span>
                 </div>
               )}
-            </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label
+                htmlFor="prod-image-camera"
+                className="cursor-pointer py-2 px-2.5 rounded-lg bg-black hover:bg-neutral-800 text-gold-400 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition"
+              >
+                <Camera className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="truncate">{t("inv.tapCamera")}</span>
+              </label>
+              <label
+                htmlFor="prod-image-gallery"
+                className="cursor-pointer py-2 px-2.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-800 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition"
+              >
+                <ImagePlus className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="truncate">{t("inv.orUpload")}</span>
+              </label>
+            </div>
+
             <input
-              id="prod-image-input"
+              id="prod-image-camera"
               type="file"
               accept="image/*"
               capture="environment"
+              onChange={handleImageChange}
+              className="hidden"
+            />
+            <input
+              id="prod-image-gallery"
+              type="file"
+              accept="image/*"
               onChange={handleImageChange}
               className="hidden"
             />

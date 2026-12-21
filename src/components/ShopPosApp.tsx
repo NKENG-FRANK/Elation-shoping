@@ -27,6 +27,7 @@ import { ReceiptModal } from "@/components/ReceiptModal";
 import { InventoryView } from "@/components/views/InventoryView";
 import { ReportingView } from "@/components/views/ReportingView";
 import { I18nProvider, LanguageSwitcher, useI18n } from "@/lib/i18n";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   isOwnerProduct,
   type CartItem,
@@ -121,57 +122,62 @@ function ShopPosShell() {
     [settings.currency]
   );
 
-  const loadWorkspaceData = useCallback(async (currentUser: PublicUser) => {
-    setWorkspaceLoading(true);
-    try {
-      const ownerMode = currentUser.role === "OWNER";
-      const prodUrl = ownerMode
-        ? "/api/products?includeArchived=true"
-        : "/api/products";
+  const loadWorkspaceData = useCallback(
+    async (currentUser: PublicUser, options?: { silent?: boolean }) => {
+      if (!options?.silent) setWorkspaceLoading(true);
+      try {
+        const ownerMode = currentUser.role === "OWNER";
+        const prodUrl = ownerMode
+          ? "/api/products?includeArchived=true"
+          : "/api/products";
 
-      const [prodRes, rcpRes, custRes, parkRes, setRes, empRes] =
-        await Promise.all([
-          fetch(prodUrl),
-          fetch("/api/receipts"),
-          fetch("/api/customers"),
-          fetch("/api/parked"),
-          fetch("/api/settings"),
-          ownerMode ? fetch("/api/employees") : Promise.resolve(null),
-        ]);
+        const [prodRes, rcpRes, custRes, parkRes, setRes, empRes] =
+          await Promise.all([
+            fetch(prodUrl, { cache: "no-store" }),
+            fetch("/api/receipts", { cache: "no-store" }),
+            fetch("/api/customers", { cache: "no-store" }),
+            fetch("/api/parked", { cache: "no-store" }),
+            fetch("/api/settings", { cache: "no-store" }),
+            ownerMode
+              ? fetch("/api/employees", { cache: "no-store" })
+              : Promise.resolve(null),
+          ]);
 
-      if (prodRes.ok) {
-        const data = await prodRes.json();
-        setProducts(data.products || []);
-      }
-      if (rcpRes.ok) {
-        const data = await rcpRes.json();
-        setReceipts(data.receipts || []);
-      }
-      if (custRes.ok) {
-        const data = await custRes.json();
-        setCustomers(data.customers || []);
-      }
-      if (parkRes.ok) {
-        const data = await parkRes.json();
-        setParkedSales(data.parkedSales || []);
-      }
-      if (setRes.ok) {
-        const data = await setRes.json();
-        if (data.settings) {
-          setSettings(data.settings);
-          setSetupShopName(data.settings.shopName);
-          setSetupCurrency(data.settings.currency);
-          setSetupTaxRate(String(data.settings.taxRate));
+        if (prodRes.ok) {
+          const data = await prodRes.json();
+          setProducts(data.products || []);
         }
+        if (rcpRes.ok) {
+          const data = await rcpRes.json();
+          setReceipts(data.receipts || []);
+        }
+        if (custRes.ok) {
+          const data = await custRes.json();
+          setCustomers(data.customers || []);
+        }
+        if (parkRes.ok) {
+          const data = await parkRes.json();
+          setParkedSales(data.parkedSales || []);
+        }
+        if (setRes.ok) {
+          const data = await setRes.json();
+          if (data.settings) {
+            setSettings(data.settings);
+            setSetupShopName(data.settings.shopName);
+            setSetupCurrency(data.settings.currency);
+            setSetupTaxRate(String(data.settings.taxRate));
+          }
+        }
+        if (empRes && empRes.ok) {
+          const data = await empRes.json();
+          setEmployees(data.employees || []);
+        }
+      } finally {
+        if (!options?.silent) setWorkspaceLoading(false);
       }
-      if (empRes && empRes.ok) {
-        const data = await empRes.json();
-        setEmployees(data.employees || []);
-      }
-    } finally {
-      setWorkspaceLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     async function bootstrap() {
@@ -197,6 +203,77 @@ function ShopPosShell() {
     }
     void bootstrap();
   }, [loadWorkspaceData]);
+
+  // Live DOM sync: Supabase Realtime + tab focus + background polling
+  useEffect(() => {
+    if (!user) return;
+    const currentUser = user;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const triggerSilentRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void loadWorkspaceData(currentUser, { silent: true });
+      }, 350);
+    };
+
+    const supabase = createSupabaseBrowserClient();
+    const channel = supabase
+      ? supabase
+          .channel("elation-pos-live-sync")
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "products" },
+            triggerSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "receipts" },
+            triggerSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "parked_sales" },
+            triggerSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "shop_settings" },
+            triggerSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "profiles" },
+            triggerSilentRefresh
+          )
+          .subscribe()
+      : null;
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        triggerSilentRefresh();
+      }
+    };
+
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadWorkspaceData(currentUser, { silent: true });
+      }
+    }, 15000);
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      clearInterval(pollInterval);
+      if (supabase && channel) {
+        void supabase.removeChannel(channel);
+      }
+    };
+  }, [user, loadWorkspaceData]);
 
   const handleAuthenticated = async (
     authedUser: PublicUser,
@@ -946,6 +1023,7 @@ function ShopPosShell() {
           <ReportingView
             currency={settings.currency}
             receipts={receipts}
+            refreshKey={`${receipts.length}-${receipts[0]?.id ?? ""}`}
             onViewReceipt={(r) => setActiveReceipt(r)}
           />
         )}

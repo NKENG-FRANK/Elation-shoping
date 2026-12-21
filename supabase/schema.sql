@@ -297,3 +297,26 @@ $$;
 
 -- Storage Bucket Setup (run once in Supabase Dashboard -> Storage):
 -- Create a public or signed bucket named 'product-images'.
+
+-- =========================================================================
+-- REALTIME PUBLICATION (Live DOM Sync Across Devices)
+-- =========================================================================
+do $$ begin
+  alter publication supabase_realtime add table public.products;
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  alter publication supabase_realtime add table public.receipts;
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  alter publication supabase_realtime add table public.parked_sales;
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  alter publication supabase_realtime add table public.shop_settings;
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  alter publication supabase_realtime add table public.profiles;
+exception when duplicate_object then null; end $$;
