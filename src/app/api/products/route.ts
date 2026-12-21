@@ -1,0 +1,227 @@
+import crypto from "crypto";
+import { NextResponse } from "next/server";
+import {
+  forbiddenResponse,
+  getSessionUser,
+  unauthorizedResponse,
+} from "@/lib/auth";
+import {
+  createSupabaseAdminClient,
+  uploadProductImageIfDataUrl,
+} from "@/lib/supabase/admin";
+import type { EmployeeProduct, OwnerProduct } from "@/lib/types";
+
+function generateBarcode(): string {
+  const num = crypto.randomInt(100000, 999999);
+  return `SHP-${num}`;
+}
+
+export async function GET(req: Request) {
+  const user = await getSessionUser();
+  if (!user) return unauthorizedResponse();
+
+  const { searchParams } = new URL(req.url);
+  const q = (searchParams.get("q") || "").trim().toLowerCase();
+  const includeArchived =
+    user.role === "OWNER" && searchParams.get("includeArchived") === "true";
+
+  const admin = createSupabaseAdminClient();
+  let query = admin
+    .from("products")
+    .select(
+      "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, is_archived, created_at, updated_at"
+    )
+    .order("created_at", { ascending: false });
+
+  if (!includeArchived) {
+    query = query.eq("is_archived", false);
+  }
+
+  const { data: rows, error } = await query;
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  const filtered = (rows || []).filter((r) => {
+    if (!q) return true;
+    return (
+      r.name.toLowerCase().includes(q) ||
+      r.size.toLowerCase().includes(q) ||
+      r.category.toLowerCase().includes(q) ||
+      r.barcode.toLowerCase().includes(q) ||
+      (r.description || "").toLowerCase().includes(q)
+    );
+  });
+
+  // Strictly omit confidential pricing for EMPLOYEE
+  if (user.role !== "OWNER") {
+    const products: EmployeeProduct[] = filtered.map((r) => ({
+      id: r.id,
+      barcode: r.barcode,
+      name: r.name,
+      category: r.category,
+      size: r.size,
+      description: r.description || "",
+      stockQuantity: Number(r.stock_quantity),
+      taxedPrice: Number(r.taxed_price),
+      imageUrl: r.image_url || "",
+      isArchived: Boolean(r.is_archived),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+    return NextResponse.json({ products });
+  }
+
+  // OWNER: merge confidential pricing from `product_costs`
+  const ids = filtered.map((r) => r.id);
+  const costMap = new Map<string, { original: number; minimum: number }>();
+
+  if (ids.length > 0) {
+    const { data: costs } = await admin
+      .from("product_costs")
+      .select("product_id, original_price, minimum_price")
+      .in("product_id", ids);
+
+    for (const c of costs || []) {
+      costMap.set(c.product_id, {
+        original: Number(c.original_price),
+        minimum: Number(c.minimum_price),
+      });
+    }
+  }
+
+  const products: OwnerProduct[] = filtered.map((r) => {
+    const cost = costMap.get(r.id);
+    return {
+      id: r.id,
+      barcode: r.barcode,
+      name: r.name,
+      category: r.category,
+      size: r.size,
+      description: r.description || "",
+      stockQuantity: Number(r.stock_quantity),
+      taxedPrice: Number(r.taxed_price),
+      originalPrice: cost?.original ?? 0,
+      minimumPrice: cost?.minimum ?? 0,
+      imageUrl: r.image_url || "",
+      isArchived: Boolean(r.is_archived),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  });
+
+  return NextResponse.json({ products });
+}
+
+export async function POST(req: Request) {
+  const user = await getSessionUser();
+  if (!user) return unauthorizedResponse();
+  if (user.role !== "OWNER") return forbiddenResponse();
+
+  try {
+    const body = (await req.json()) as {
+      name?: string;
+      category?: string;
+      size?: string;
+      description?: string;
+      stockQuantity?: number;
+      originalPrice?: number;
+      minimumPrice?: number;
+      taxedPrice?: number;
+      imageUrl?: string;
+    };
+
+    if (!body.name?.trim() || !body.size?.trim()) {
+      return NextResponse.json(
+        { error: "Product name and size are required." },
+        { status: 400 }
+      );
+    }
+
+    const admin = createSupabaseAdminClient();
+
+    // Generate collision-free SHP-XXXXXX barcode
+    let barcode = generateBarcode();
+    for (let i = 0; i < 8; i++) {
+      const { data: existing } = await admin
+        .from("products")
+        .select("id")
+        .eq("barcode", barcode)
+        .maybeSingle();
+      if (!existing) break;
+      barcode = generateBarcode();
+    }
+
+    const uploadedImageUrl = await uploadProductImageIfDataUrl(
+      body.imageUrl,
+      barcode
+    );
+
+    const stockQuantity = Math.max(
+      0,
+      Math.floor(Number(body.stockQuantity ?? 0) || 0)
+    );
+    const taxedPrice = Math.max(0, Number(body.taxedPrice ?? 0) || 0);
+    const originalPrice = Math.max(0, Number(body.originalPrice ?? 0) || 0);
+    const minimumPrice = Math.max(0, Number(body.minimumPrice ?? 0) || 0);
+
+    const { data: prod, error: prodError } = await admin
+      .from("products")
+      .insert({
+        barcode,
+        name: body.name.trim(),
+        category: (body.category || "Clothing").trim() || "Clothing",
+        size: body.size.trim(),
+        description: (body.description || "").trim(),
+        stock_quantity: stockQuantity,
+        taxed_price: taxedPrice,
+        image_url: uploadedImageUrl,
+        is_archived: false,
+      })
+      .select(
+        "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, is_archived, created_at, updated_at"
+      )
+      .single();
+
+    if (prodError || !prod) {
+      return NextResponse.json(
+        { error: prodError?.message || "Failed to create product." },
+        { status: 400 }
+      );
+    }
+
+    const { error: costError } = await admin.from("product_costs").insert({
+      product_id: prod.id,
+      original_price: originalPrice,
+      minimum_price: minimumPrice,
+    });
+
+    if (costError) {
+      await admin.from("products").delete().eq("id", prod.id);
+      return NextResponse.json({ error: costError.message }, { status: 400 });
+    }
+
+    const product: OwnerProduct = {
+      id: prod.id,
+      barcode: prod.barcode,
+      name: prod.name,
+      category: prod.category,
+      size: prod.size,
+      description: prod.description || "",
+      stockQuantity: Number(prod.stock_quantity),
+      taxedPrice: Number(prod.taxed_price),
+      originalPrice,
+      minimumPrice,
+      imageUrl: prod.image_url || "",
+      isArchived: Boolean(prod.is_archived),
+      createdAt: prod.created_at,
+      updatedAt: prod.updated_at,
+    };
+
+    return NextResponse.json({ product }, { status: 201 });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to create product.";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
