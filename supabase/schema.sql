@@ -81,6 +81,7 @@ create table if not exists public.receipts (
   id uuid primary key default gen_random_uuid(),
   receipt_number integer not null unique,
   client_name text not null default 'Walk-in Client',
+  client_phone text not null default '',
   employee_id uuid references public.profiles(id) on delete set null,
   employee_name text not null,
   subtotal numeric(12,2) not null check (subtotal >= 0),
@@ -89,6 +90,8 @@ create table if not exists public.receipts (
   total_amount numeric(12,2) not null check (total_amount >= 0),
   created_at timestamptz not null default timezone('utc', now())
 );
+
+alter table public.receipts add column if not exists client_phone text not null default '';
 
 create index if not exists idx_receipts_created_at on public.receipts (created_at desc);
 
@@ -128,6 +131,31 @@ create table if not exists public.parked_sales (
   parked_at timestamptz not null default timezone('utc', now())
 );
 
+-- 9. Stock Holds: Advanced Goods & Out-of-Shop (Unpaid) Goods
+-- Does NOT decrement products.stock_quantity while ACTIVE; signals reserved/out units.
+create table if not exists public.stock_holds (
+  id uuid primary key default gen_random_uuid(),
+  hold_type text not null check (hold_type in ('ADVANCED', 'OUT_OF_SHOP')),
+  status text not null default 'ACTIVE' check (status in ('ACTIVE', 'COMPLETED', 'RETURNED')),
+  product_id uuid not null references public.products(id) on delete cascade,
+  barcode text not null,
+  product_name text not null,
+  product_size text not null,
+  quantity integer not null check (quantity > 0),
+  unit_price numeric(12,2) not null default 0 check (unit_price >= 0),
+  advance_paid numeric(12,2) not null default 0 check (advance_paid >= 0),
+  client_name text not null,
+  client_phone text not null,
+  notes text not null default '',
+  employee_id uuid references public.profiles(id) on delete set null,
+  employee_name text not null,
+  receipt_id uuid references public.receipts(id) on delete set null,
+  created_at timestamptz not null default timezone('utc', now()),
+  resolved_at timestamptz
+);
+
+create index if not exists idx_stock_holds_active on public.stock_holds (hold_type, status);
+
 -- =========================================================================
 -- ROW-LEVEL SECURITY (RLS)
 -- =========================================================================
@@ -139,6 +167,7 @@ alter table public.receipts enable row level security;
 alter table public.receipt_items enable row level security;
 alter table public.receipt_item_snapshots enable row level security;
 alter table public.parked_sales enable row level security;
+alter table public.stock_holds enable row level security;
 
 -- Profiles policies
 create policy "Users can view own profile" on public.profiles
@@ -174,6 +203,10 @@ create policy "Owner only receipt_item_snapshots" on public.receipt_item_snapsho
 
 -- Parked sales policies
 create policy "Authenticated users manage parked_sales" on public.parked_sales
+  for all using (auth.uid() is not null) with check (auth.uid() is not null);
+
+-- Stock holds policies (Accessible to both Owner and Employee)
+create policy "Authenticated users manage stock_holds" on public.stock_holds
   for all using (auth.uid() is not null) with check (auth.uid() is not null);
 
 -- =========================================================================
@@ -319,4 +352,8 @@ exception when duplicate_object then null; end $$;
 
 do $$ begin
   alter publication supabase_realtime add table public.profiles;
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  alter publication supabase_realtime add table public.stock_holds;
 exception when duplicate_object then null; end $$;

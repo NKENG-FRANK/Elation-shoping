@@ -22,6 +22,8 @@ export interface EmployeeProduct {
   size: string;
   description: string;
   stockQuantity: number;
+  advancedQuantity: number;
+  outOfShopQuantity: number;
   taxedPrice: number;
   imageUrl: string;
   isArchived: boolean;
@@ -65,6 +67,7 @@ export interface Receipt<TItem extends EmployeeReceiptItem = EmployeeReceiptItem
   id: string;
   receiptNumber: number;
   clientName: string;
+  clientPhone: string;
   employeeId: string;
   employeeName: string;
   subtotal: number;
@@ -152,7 +155,33 @@ export interface ReportingResponse {
 
 export interface CustomerSummary {
   name: string;
+  phone: string;
   visits: number;
   totalSpent: number;
   lastVisit: string;
+}
+
+export type HoldType = "ADVANCED" | "OUT_OF_SHOP";
+
+export type HoldStatus = "ACTIVE" | "COMPLETED" | "RETURNED";
+
+export interface StockHold {
+  id: string;
+  holdType: HoldType;
+  status: HoldStatus;
+  productId: string;
+  barcode: string;
+  productName: string;
+  productSize: string;
+  quantity: number;
+  unitPrice: number;
+  advancePaid: number;
+  clientName: string;
+  clientPhone: string;
+  notes: string;
+  employeeId: string;
+  employeeName: string;
+  receiptId: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
 }

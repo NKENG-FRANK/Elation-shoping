@@ -10,7 +10,7 @@ export async function GET() {
   const admin = createSupabaseAdminClient();
   const { data, error } = await admin
     .from("receipts")
-    .select("client_name, total_amount, created_at")
+    .select("client_name, client_phone, total_amount, created_at")
     .order("created_at", { ascending: false });
 
   if (error) {
@@ -24,6 +24,7 @@ export async function GET() {
     if (!existing) {
       map.set(key, {
         name: r.client_name,
+        phone: r.client_phone || "",
         visits: 1,
         totalSpent: Number(r.total_amount),
         lastVisit: r.created_at,
@@ -31,6 +32,9 @@ export async function GET() {
     } else {
       existing.visits += 1;
       existing.totalSpent += Number(r.total_amount);
+      if (!existing.phone && r.client_phone) {
+        existing.phone = r.client_phone;
+      }
       if (new Date(r.created_at) > new Date(existing.lastVisit)) {
         existing.lastVisit = r.created_at;
       }

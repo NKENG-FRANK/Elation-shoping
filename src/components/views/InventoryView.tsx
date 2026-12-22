@@ -55,6 +55,9 @@ export function InventoryView({
   const [submitting, setSubmitting] = useState(false);
   const [busyProductId, setBusyProductId] = useState<string | null>(null);
   const [labelProduct, setLabelProduct] = useState<OwnerProduct | null>(null);
+  const [restockProduct, setRestockProduct] = useState<OwnerProduct | null>(null);
+  const [restockQty, setRestockQty] = useState("10");
+  const [restocking, setRestocking] = useState(false);
 
   const fmt = (amount: number) => `${currency}${Number(amount || 0).toFixed(2)}`;
 
@@ -119,11 +122,15 @@ export function InventoryView({
     }
   };
 
-  const handleRestock = async (product: OwnerProduct, delta: number) => {
-    setBusyProductId(product.id);
+  const handleConfirmRestock = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!restockProduct) return;
+    const addAmount = Math.max(1, Math.floor(Number(restockQty) || 0));
+    if (addAmount <= 0) return;
+    setRestocking(true);
     try {
-      const nextQty = Math.max(0, product.stockQuantity + delta);
-      const res = await fetch(`/api/products/${product.id}`, {
+      const nextQty = restockProduct.stockQuantity + addAmount;
+      const res = await fetch(`/api/products/${restockProduct.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ stockQuantity: nextQty }),
@@ -131,11 +138,13 @@ export function InventoryView({
       if (res.ok) {
         await onRefresh();
         onToast(
-          t("toast.stockUpdated", { name: product.name, qty: nextQty })
+          t("toast.stockUpdated", { name: restockProduct.name, qty: nextQty })
         );
+        setRestockProduct(null);
+        setRestockQty("10");
       }
     } finally {
-      setBusyProductId(null);
+      setRestocking(false);
     }
   };
 
@@ -468,24 +477,40 @@ export function InventoryView({
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-medium">{p.size}</div>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-[11px] text-neutral-500">
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span className="text-[11px] text-neutral-600 font-medium">
                           {t("inv.stockPrefix")}: {p.stockQuantity}
                         </span>
                         <button
                           type="button"
-                          disabled={busyProductId === p.id}
-                          onClick={() => handleRestock(p, 1)}
-                          title={t("inv.addOneUnit")}
-                          className="w-5 h-5 rounded border border-neutral-200 hover:bg-neutral-100 disabled:opacity-50 flex items-center justify-center text-neutral-600"
+                          onClick={() => {
+                            setRestockProduct(p);
+                            setRestockQty("10");
+                          }}
+                          className="px-2 py-0.5 rounded-md border border-neutral-300 bg-white hover:bg-neutral-100 text-[10px] font-semibold text-neutral-800 inline-flex items-center gap-1 transition"
                         >
-                          {busyProductId === p.id ? (
-                            <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                          ) : (
-                            <Plus className="w-2.5 h-2.5" />
-                          )}
+                          <Plus className="w-2.5 h-2.5" />
+                          <span>{t("inv.restockBtn")}</span>
                         </button>
                       </div>
+                      {(p.advancedQuantity > 0 || p.outOfShopQuantity > 0) && (
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {p.advancedQuantity > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold">
+                              {t("inv.advancedSignal", {
+                                count: p.advancedQuantity,
+                              })}
+                            </span>
+                          )}
+                          {p.outOfShopQuantity > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-semibold">
+                              {t("inv.outOfShopSignal", {
+                                count: p.outOfShopQuantity,
+                              })}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right font-medium text-neutral-600">
                       {fmt(p.originalPrice)}
@@ -544,6 +569,102 @@ export function InventoryView({
         currency={currency}
         onClose={() => setLabelProduct(null)}
       />
+
+      {/* Restock Dialog Box */}
+      {restockProduct && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmRestock}
+            className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-neutral-200"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-neutral-900">
+                {t("inv.restockTitle")}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRestockProduct(null)}
+                className="p-1 text-neutral-400 hover:text-black rounded-lg transition"
+                aria-label={t("common.close")}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 text-xs space-y-1">
+              <div className="font-semibold text-neutral-900">
+                {restockProduct.name} ({restockProduct.size})
+              </div>
+              <div className="text-[11px] font-mono text-neutral-500">
+                {restockProduct.barcode}
+              </div>
+              <div className="text-neutral-600 pt-1">
+                {t("inv.currentStock")}:{" "}
+                <span className="font-bold text-neutral-900">
+                  {restockProduct.stockQuantity}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-neutral-700">
+                {t("inv.qtyToAdd")}
+              </label>
+              <input
+                type="number"
+                min="1"
+                required
+                autoFocus
+                value={restockQty}
+                onChange={(e) => setRestockQty(e.target.value)}
+                className="w-full px-3 py-2.5 text-sm font-semibold border border-neutral-300 rounded-lg outline-none focus:border-black"
+              />
+              <div className="flex gap-2">
+                {[5, 10, 20, 50].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setRestockQty(String(preset))}
+                    className="flex-1 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 hover:bg-neutral-100 text-xs font-semibold text-neutral-700 transition"
+                  >
+                    +{preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-gold-50 border border-gold-200">
+              <span className="text-neutral-700 font-medium">
+                {t("inv.newTotalStock")}:
+              </span>
+              <span className="font-bold text-neutral-900 text-sm">
+                {restockProduct.stockQuantity +
+                  Math.max(0, Math.floor(Number(restockQty) || 0))}
+              </span>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={restocking}
+                className="flex-1 py-2.5 rounded-xl bg-black hover:bg-neutral-800 disabled:opacity-60 text-gold-400 text-xs font-semibold transition flex items-center justify-center gap-1.5"
+              >
+                {restocking && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {restocking ? t("inv.restocking") : t("inv.confirmRestock")}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRestockProduct(null)}
+                className="px-4 py-2.5 rounded-xl border border-neutral-300 text-xs font-medium hover:bg-neutral-50 transition"
+              >
+                {t("common.cancel")}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

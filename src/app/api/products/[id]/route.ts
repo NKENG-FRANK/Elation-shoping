@@ -120,6 +120,8 @@ export async function PATCH(
         size: updated.size,
         description: updated.description || "",
         stockQuantity: Number(updated.stock_quantity),
+        advancedQuantity: 0,
+        outOfShopQuantity: 0,
         taxedPrice: Number(updated.taxed_price),
         originalPrice: Number(finalCost?.original_price ?? 0),
         minimumPrice: Number(finalCost?.minimum_price ?? 0),

@@ -3,13 +3,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   BarChart3,
+  BookmarkCheck,
   Clock,
   Eye,
   EyeOff,
+  History,
   Loader2,
   LogOut,
   Menu,
   Package,
+  PackageOpen,
+  Phone,
+  Plus,
   ReceiptText,
   RotateCcw,
   ScanBarcode,
@@ -21,11 +26,14 @@ import {
   X,
 } from "lucide-react";
 import { AuthScreen } from "@/components/AuthScreen";
+import { BarcodeCanvas } from "@/components/BarcodeCanvas";
 import { BarcodeScannerModal } from "@/components/BarcodeScannerModal";
 import { ParkedSalesModal } from "@/components/ParkedSalesModal";
 import { ReceiptModal } from "@/components/ReceiptModal";
 import { InventoryView } from "@/components/views/InventoryView";
 import { ReportingView } from "@/components/views/ReportingView";
+import { SalesHistoryView } from "@/components/views/SalesHistoryView";
+import { StockHoldsView } from "@/components/views/StockHoldsView";
 import { I18nProvider, LanguageSwitcher, useI18n } from "@/lib/i18n";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
@@ -40,9 +48,18 @@ import {
   type PublicUser,
   type Receipt,
   type ShopSettings,
+  type StockHold,
 } from "@/lib/types";
 
-type ActiveView = "reporting" | "catalog" | "inventory" | "customers" | "setup";
+type ActiveView =
+  | "reporting"
+  | "catalog"
+  | "history"
+  | "advanced"
+  | "out-of-shop"
+  | "inventory"
+  | "customers"
+  | "setup";
 
 export function ShopPosApp() {
   return (
@@ -70,11 +87,13 @@ function ShopPosShell() {
   >([]);
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
   const [parkedSales, setParkedSales] = useState<ParkedSale[]>([]);
+  const [holds, setHolds] = useState<StockHold[]>([]);
   const [employees, setEmployees] = useState<PublicUser[]>([]);
 
   // Cart state
   const [cart, setCart] = useState<CartItem[]>([]);
   const [clientName, setClientName] = useState("");
+  const [clientPhone, setClientPhone] = useState("");
   const [discount, setDiscount] = useState("0");
   const [promo, setPromo] = useState("0");
   const [checkingOut, setCheckingOut] = useState(false);
@@ -131,12 +150,13 @@ function ShopPosShell() {
           ? "/api/products?includeArchived=true"
           : "/api/products";
 
-        const [prodRes, rcpRes, custRes, parkRes, setRes, empRes] =
+        const [prodRes, rcpRes, custRes, parkRes, holdsRes, setRes, empRes] =
           await Promise.all([
             fetch(prodUrl, { cache: "no-store" }),
             fetch("/api/receipts", { cache: "no-store" }),
             fetch("/api/customers", { cache: "no-store" }),
             fetch("/api/parked", { cache: "no-store" }),
+            fetch("/api/holds", { cache: "no-store" }),
             fetch("/api/settings", { cache: "no-store" }),
             ownerMode
               ? fetch("/api/employees", { cache: "no-store" })
@@ -158,6 +178,10 @@ function ShopPosShell() {
         if (parkRes.ok) {
           const data = await parkRes.json();
           setParkedSales(data.parkedSales || []);
+        }
+        if (holdsRes.ok) {
+          const data = await holdsRes.json();
+          setHolds(data.holds || []);
         }
         if (setRes.ok) {
           const data = await setRes.json();
@@ -244,6 +268,11 @@ function ShopPosShell() {
           .on(
             "postgres_changes",
             { event: "*", schema: "public", table: "profiles" },
+            triggerSilentRefresh
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "stock_holds" },
             triggerSilentRefresh
           )
           .subscribe()
@@ -337,15 +366,17 @@ function ShopPosShell() {
 
   const addToCart = useCallback(
     (prod: ProductView) => {
-      if (prod.stockQuantity <= 0) {
+      const available =
+        prod.stockQuantity - prod.advancedQuantity - prod.outOfShopQuantity;
+      if (available <= 0) {
         showToast(t("toast.outOfStock"));
         return;
       }
       setCart((prev) => {
         const existing = prev.find((i) => i.productId === prod.id);
         if (existing) {
-          if (existing.quantity >= prod.stockQuantity) {
-            showToast(t("toast.onlyInStock", { count: prod.stockQuantity }));
+          if (existing.quantity >= available) {
+            showToast(t("toast.onlyInStock", { count: available }));
             return prev;
           }
           return prev.map((i) =>
@@ -361,7 +392,7 @@ function ShopPosShell() {
             category: prod.category,
             size: prod.size,
             imageUrl: prod.imageUrl,
-            stockQuantity: prod.stockQuantity,
+            stockQuantity: available,
             quantity: 1,
             soldPrice: prod.taxedPrice,
             taxedPrice: prod.taxedPrice,
@@ -397,7 +428,9 @@ function ShopPosShell() {
       const next = item.quantity + delta;
       if (next <= 0) return prev.filter((i) => i.productId !== productId);
       const prod = products.find((p) => p.id === productId);
-      const maxStock = prod ? prod.stockQuantity : item.stockQuantity;
+      const maxStock = prod
+        ? prod.stockQuantity - prod.advancedQuantity - prod.outOfShopQuantity
+        : item.stockQuantity;
       if (next > maxStock) {
         showToast(t("toast.onlyInStock", { count: maxStock }));
         return prev;
@@ -433,13 +466,18 @@ function ShopPosShell() {
 
   const handleFinalizeSale = async () => {
     if (cart.length === 0 || !user) return;
+    if (!clientName.trim() || !clientPhone.trim()) {
+      showToast(t("toast.clientPhoneRequired"));
+      return;
+    }
     setCheckingOut(true);
     try {
       const res = await fetch("/api/receipts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          clientName: clientName.trim() || "Walk-in Client",
+          clientName: clientName.trim(),
+          clientPhone: clientPhone.trim(),
           discount: cartSummary.discountNum,
           promo: cartSummary.promoNum,
           items: cart.map((i) => ({
@@ -456,6 +494,7 @@ function ShopPosShell() {
       }
       setCart([]);
       setClientName("");
+      setClientPhone("");
       setDiscount("0");
       setPromo("0");
       setCartOpen(false);
@@ -612,6 +651,9 @@ function ShopPosShell() {
   const viewTitles: Record<ActiveView, string> = {
     reporting: t("title.reporting"),
     catalog: t("title.catalog"),
+    history: t("title.history"),
+    advanced: t("title.advanced"),
+    "out-of-shop": t("title.outOfShop"),
     inventory: t("title.inventory"),
     customers: t("title.customers"),
     setup: t("title.setup"),
@@ -769,6 +811,33 @@ function ShopPosShell() {
             >
               <ShoppingCart className="w-4 h-4 opacity-80" />
               <span>{t("nav.catalog")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchView("history")}
+              className={navItemClass(view === "history")}
+            >
+              <History className="w-4 h-4 opacity-80" />
+              <span>{t("nav.history")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchView("advanced")}
+              className={navItemClass(view === "advanced")}
+            >
+              <BookmarkCheck className="w-4 h-4 opacity-80" />
+              <span>{t("nav.advanced")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchView("out-of-shop")}
+              className={navItemClass(view === "out-of-shop")}
+            >
+              <PackageOpen className="w-4 h-4 opacity-80" />
+              <span>{t("nav.outOfShop")}</span>
             </button>
 
             {isOwner && (
@@ -962,15 +1031,14 @@ function ShopPosShell() {
                 </div>
               ) : (
                 catalogProducts.map((p) => {
-                  const outOfStock = p.stockQuantity <= 0;
+                  const available =
+                    p.stockQuantity - p.advancedQuantity - p.outOfShopQuantity;
+                  const outOfStock = available <= 0;
                   return (
-                    <button
+                    <div
                       key={p.id}
-                      type="button"
-                      disabled={outOfStock}
-                      onClick={() => addToCart(p)}
                       className={`group bg-white border border-neutral-200 rounded-xl overflow-hidden text-left hover:border-neutral-400 transition flex flex-col ${
-                        outOfStock ? "opacity-50 cursor-not-allowed" : ""
+                        outOfStock ? "opacity-70" : ""
                       }`}
                     >
                       <div className="aspect-square w-full bg-neutral-100 overflow-hidden relative">
@@ -990,33 +1058,106 @@ function ShopPosShell() {
                           className={`absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                             outOfStock
                               ? "bg-red-600 text-white"
-                              : "bg-white/90 text-neutral-800"
+                              : "bg-white/95 text-neutral-800 shadow-sm"
                           }`}
                         >
                           {outOfStock
                             ? t("common.out")
-                            : `${t("common.qty")}: ${p.stockQuantity}`}
+                            : `${t("common.qty")}: ${available}`}
                         </span>
+                        {(p.advancedQuantity > 0 || p.outOfShopQuantity > 0) && (
+                          <div className="absolute bottom-1.5 left-1.5 right-1.5 flex flex-wrap gap-1">
+                            {p.advancedQuantity > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/95 text-white text-[9px] font-semibold shadow-sm">
+                                {t("inv.advancedSignal", {
+                                  count: p.advancedQuantity,
+                                })}
+                              </span>
+                            )}
+                            {p.outOfShopQuantity > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-600/95 text-white text-[9px] font-semibold shadow-sm">
+                                {t("inv.outOfShopSignal", {
+                                  count: p.outOfShopQuantity,
+                                })}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <div className="p-2.5 flex-1 flex flex-col justify-between gap-1">
-                        <div>
+
+                      <div className="p-2.5 flex-1 flex flex-col justify-between gap-2">
+                        <div className="space-y-1">
                           <div className="text-xs font-semibold text-neutral-900 truncate">
                             {p.name}
                           </div>
-                          <div className="text-[10px] text-neutral-500 font-mono truncate">
-                            {p.size} · {p.barcode}
+                          <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-500">
+                            <span>{p.size}</span>
+                            <span className="text-xs font-bold text-neutral-900">
+                              {fmtMoney(p.taxedPrice)}
+                            </span>
+                          </div>
+                          <div className="pt-1 flex justify-center bg-neutral-50 rounded-md p-1 border border-neutral-100">
+                            <BarcodeCanvas
+                              value={p.barcode}
+                              height={5}
+                              scale={1.2}
+                              showText={true}
+                            />
                           </div>
                         </div>
-                        <div className="text-xs font-bold text-neutral-900">
-                          {fmtMoney(p.taxedPrice)}
-                        </div>
+
+                        <button
+                          type="button"
+                          disabled={outOfStock}
+                          onClick={() => addToCart(p)}
+                          className="w-full py-2 px-2.5 rounded-lg bg-black hover:bg-neutral-800 active:bg-neutral-700 disabled:bg-neutral-200 disabled:text-neutral-400 disabled:cursor-not-allowed text-gold-400 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>
+                            {outOfStock
+                              ? t("cart.unavailable")
+                              : t("cart.addToCart")}
+                          </span>
+                        </button>
                       </div>
-                    </button>
+                    </div>
                   );
                 })
               )}
             </div>
           </section>
+        )}
+
+        {view === "history" && (
+          <SalesHistoryView
+            currency={settings.currency}
+            receipts={receipts}
+            onViewReceipt={(r) => setActiveReceipt(r)}
+          />
+        )}
+
+        {view === "advanced" && (
+          <StockHoldsView
+            holdType="ADVANCED"
+            currency={settings.currency}
+            products={products}
+            holds={holds}
+            onRefresh={() => loadWorkspaceData(user)}
+            onReceiptCreated={(r) => setActiveReceipt(r)}
+            onToast={showToast}
+          />
+        )}
+
+        {view === "out-of-shop" && (
+          <StockHoldsView
+            holdType="OUT_OF_SHOP"
+            currency={settings.currency}
+            products={products}
+            holds={holds}
+            onRefresh={() => loadWorkspaceData(user)}
+            onReceiptCreated={(r) => setActiveReceipt(r)}
+            onToast={showToast}
+          />
         )}
 
         {view === "reporting" && isOwner && (
@@ -1076,6 +1217,7 @@ function ShopPosShell() {
                     <thead>
                       <tr className="bg-neutral-50 border-b border-neutral-200 text-[10px] font-bold uppercase tracking-wider text-neutral-500">
                         <th className="py-3 px-4">{t("cust.colName")}</th>
+                        <th className="py-3 px-4">{t("cust.colPhone")}</th>
                         <th className="py-3 px-4 text-center">
                           {t("cust.colReceipts")}
                         </th>
@@ -1092,6 +1234,9 @@ function ShopPosShell() {
                         <tr key={c.name}>
                           <td className="py-3 px-4 font-semibold text-neutral-900">
                             {c.name}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-neutral-600">
+                            {c.phone || "—"}
                           </td>
                           <td className="py-3 px-4 text-center text-neutral-600">
                             {c.visits}
@@ -1377,17 +1522,34 @@ function ShopPosShell() {
           </button>
         </div>
 
-        <div className="p-4 border-b border-neutral-100">
-          <div className="flex items-center gap-2 border border-neutral-300 rounded-xl px-3 py-2.5 focus-within:border-black transition">
+        <div className="p-4 border-b border-neutral-100 space-y-2">
+          <div className="flex items-center gap-2 border border-neutral-300 rounded-xl px-3 py-2 focus-within:border-black transition">
             <UserPlus className="w-4 h-4 text-neutral-500 flex-shrink-0" />
             <input
               type="text"
+              required
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
               placeholder={t("cart.addCustomerPlaceholder")}
               className="w-full text-xs font-medium tracking-wide outline-none bg-transparent text-neutral-900 placeholder:text-neutral-500"
             />
           </div>
+          <div className="flex items-center gap-2 border border-neutral-300 rounded-xl px-3 py-2 focus-within:border-black transition">
+            <Phone className="w-4 h-4 text-neutral-500 flex-shrink-0" />
+            <input
+              type="tel"
+              required
+              value={clientPhone}
+              onChange={(e) => setClientPhone(e.target.value)}
+              placeholder={t("cart.addPhonePlaceholder")}
+              className="w-full text-xs font-medium tracking-wide outline-none bg-transparent text-neutral-900 placeholder:text-neutral-500"
+            />
+          </div>
+          {cart.length > 0 && (!clientName.trim() || !clientPhone.trim()) && (
+            <p className="text-[10px] text-amber-700 font-medium px-1">
+              {t("cart.clientRequiredHint")}
+            </p>
+          )}
         </div>
 
         <div className="px-4 py-2 grid grid-cols-12 text-[10px] font-bold tracking-wider text-neutral-500 uppercase border-b border-neutral-100">
@@ -1535,7 +1697,12 @@ function ShopPosShell() {
         <div className="p-3 border-t border-neutral-200 bg-white safe-bottom flex-shrink-0">
           <button
             type="button"
-            disabled={cart.length === 0 || checkingOut}
+            disabled={
+              cart.length === 0 ||
+              checkingOut ||
+              !clientName.trim() ||
+              !clientPhone.trim()
+            }
             onClick={handleFinalizeSale}
             className="w-full min-h-[48px] bg-black hover:bg-neutral-900 active:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 disabled:cursor-not-allowed text-gold-400 rounded-xl px-5 py-3.5 flex items-center justify-between font-semibold text-sm transition shadow-sm border border-black"
           >

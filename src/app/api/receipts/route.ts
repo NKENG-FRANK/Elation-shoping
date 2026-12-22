@@ -17,7 +17,7 @@ async function loadReceiptById(
   const { data: r } = await admin
     .from("receipts")
     .select(
-      "id, receipt_number, client_name, employee_id, employee_name, subtotal, discount, tax_amount, total_amount, created_at"
+      "id, receipt_number, client_name, client_phone, employee_id, employee_name, subtotal, discount, tax_amount, total_amount, created_at"
     )
     .eq("id", receiptId)
     .maybeSingle();
@@ -38,6 +38,7 @@ async function loadReceiptById(
       id: r.id,
       receiptNumber: Number(r.receipt_number),
       clientName: r.client_name,
+      clientPhone: r.client_phone || "",
       employeeId: r.employee_id || "",
       employeeName: r.employee_name,
       subtotal: Number(r.subtotal),
@@ -86,6 +87,7 @@ async function loadReceiptById(
     id: r.id,
     receiptNumber: Number(r.receipt_number),
     clientName: r.client_name,
+    clientPhone: r.client_phone || "",
     employeeId: r.employee_id || "",
     employeeName: r.employee_name,
     subtotal: Number(r.subtotal),
@@ -121,7 +123,7 @@ export async function GET() {
   const { data: rows, error } = await admin
     .from("receipts")
     .select(
-      "id, receipt_number, client_name, employee_id, employee_name, subtotal, discount, tax_amount, total_amount, created_at"
+      "id, receipt_number, client_name, client_phone, employee_id, employee_name, subtotal, discount, tax_amount, total_amount, created_at"
     )
     .order("created_at", { ascending: false });
 
@@ -181,6 +183,7 @@ export async function GET() {
       id: r.id,
       receiptNumber: Number(r.receipt_number),
       clientName: r.client_name,
+      clientPhone: r.client_phone || "",
       employeeId: r.employee_id || "",
       employeeName: r.employee_name,
       subtotal: Number(r.subtotal),
@@ -222,10 +225,21 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       clientName?: string;
+      clientPhone?: string;
       discount?: number;
       promo?: number;
       items?: Array<{ productId: string; quantity: number; soldPrice: number }>;
     };
+
+    const clientName = (body.clientName || "").trim();
+    const clientPhone = (body.clientPhone || "").trim();
+
+    if (!clientName || !clientPhone) {
+      return NextResponse.json(
+        { error: "Client name and phone number are required." },
+        { status: 400 }
+      );
+    }
 
     if (!Array.isArray(body.items) || body.items.length === 0) {
       return NextResponse.json({ error: "Cart is empty." }, { status: 400 });
@@ -242,7 +256,7 @@ export async function POST(req: Request) {
     }
 
     const { data: receiptId, error } = await supabase.rpc("finalize_sale", {
-      p_client_name: (body.clientName || "").trim() || "Walk-in Client",
+      p_client_name: clientName,
       p_discount: Math.max(0, Number(body.discount ?? 0) || 0),
       p_promo: Math.max(0, Number(body.promo ?? 0) || 0),
       p_items: body.items.map((item) => ({
@@ -258,6 +272,12 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
+
+    const admin = createSupabaseAdminClient();
+    await admin
+      .from("receipts")
+      .update({ client_phone: clientPhone })
+      .eq("id", receiptId as string);
 
     const receipt = await loadReceiptById(receiptId as string, user.role);
     return NextResponse.json({ receipt }, { status: 201 });

@@ -53,27 +53,53 @@ export async function GET(req: Request) {
     );
   });
 
+  // Aggregate active stock holds (ADVANCED & OUT_OF_SHOP) per product
+  const ids = filtered.map((r) => r.id);
+  const holdMap = new Map<string, { advanced: number; outOfShop: number }>();
+
+  if (ids.length > 0) {
+    const { data: activeHolds } = await admin
+      .from("stock_holds")
+      .select("product_id, hold_type, quantity")
+      .eq("status", "ACTIVE")
+      .in("product_id", ids);
+
+    for (const h of activeHolds || []) {
+      const entry = holdMap.get(h.product_id) || { advanced: 0, outOfShop: 0 };
+      if (h.hold_type === "ADVANCED") {
+        entry.advanced += Number(h.quantity || 0);
+      } else if (h.hold_type === "OUT_OF_SHOP") {
+        entry.outOfShop += Number(h.quantity || 0);
+      }
+      holdMap.set(h.product_id, entry);
+    }
+  }
+
   // Strictly omit confidential pricing for EMPLOYEE
   if (user.role !== "OWNER") {
-    const products: EmployeeProduct[] = filtered.map((r) => ({
-      id: r.id,
-      barcode: r.barcode,
-      name: r.name,
-      category: r.category,
-      size: r.size,
-      description: r.description || "",
-      stockQuantity: Number(r.stock_quantity),
-      taxedPrice: Number(r.taxed_price),
-      imageUrl: r.image_url || "",
-      isArchived: Boolean(r.is_archived),
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-    }));
+    const products: EmployeeProduct[] = filtered.map((r) => {
+      const holds = holdMap.get(r.id);
+      return {
+        id: r.id,
+        barcode: r.barcode,
+        name: r.name,
+        category: r.category,
+        size: r.size,
+        description: r.description || "",
+        stockQuantity: Number(r.stock_quantity),
+        advancedQuantity: holds?.advanced ?? 0,
+        outOfShopQuantity: holds?.outOfShop ?? 0,
+        taxedPrice: Number(r.taxed_price),
+        imageUrl: r.image_url || "",
+        isArchived: Boolean(r.is_archived),
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      };
+    });
     return NextResponse.json({ products });
   }
 
   // OWNER: merge confidential pricing from `product_costs`
-  const ids = filtered.map((r) => r.id);
   const costMap = new Map<string, { original: number; minimum: number }>();
 
   if (ids.length > 0) {
@@ -92,6 +118,7 @@ export async function GET(req: Request) {
 
   const products: OwnerProduct[] = filtered.map((r) => {
     const cost = costMap.get(r.id);
+    const holds = holdMap.get(r.id);
     return {
       id: r.id,
       barcode: r.barcode,
@@ -100,6 +127,8 @@ export async function GET(req: Request) {
       size: r.size,
       description: r.description || "",
       stockQuantity: Number(r.stock_quantity),
+      advancedQuantity: holds?.advanced ?? 0,
+      outOfShopQuantity: holds?.outOfShop ?? 0,
       taxedPrice: Number(r.taxed_price),
       originalPrice: cost?.original ?? 0,
       minimumPrice: cost?.minimum ?? 0,
@@ -209,6 +238,8 @@ export async function POST(req: Request) {
       size: prod.size,
       description: prod.description || "",
       stockQuantity: Number(prod.stock_quantity),
+      advancedQuantity: 0,
+      outOfShopQuantity: 0,
       taxedPrice: Number(prod.taxed_price),
       originalPrice,
       minimumPrice,
