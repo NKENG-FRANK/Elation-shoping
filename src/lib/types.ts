@@ -26,10 +26,63 @@ export interface EmployeeProduct {
   outOfShopQuantity: number;
   taxedPrice: number;
   imageUrl: string;
+  imageUrls: string[];
   isArchived: boolean;
   createdAt: string;
   updatedAt: string;
 }
+
+export const PREDEFINED_SIZES = [
+  "XS",
+  "S",
+  "M",
+  "L",
+  "XL",
+  "2XL",
+  "3XL",
+  "4XL",
+  "5XL",
+] as const;
+
+export const CLOTHING_CATEGORIES = [
+  "vtm enfant",
+  "vtm homme",
+  "ens pantalon dame",
+  "ens panton veste",
+  "ens jupe veste",
+  "ens jupe dame",
+  "robe soirée",
+  "robe sexy",
+  "robe travail",
+  "robe class",
+  "robe plage",
+  "pantalon dame",
+  "jupe dame",
+  "culotte jean",
+  "pantalon jean",
+  "collant",
+  "veston",
+  "hauts",
+] as const;
+
+export const ACCESSORY_CATEGORIES = [
+  "Enfant",
+  "Sac",
+  "Ceinture",
+  "Babouche",
+  "Babouche talon",
+  "Chaussure talon",
+  "Lunette",
+  "Parfum",
+  "Produit Beauté",
+  "Makeup",
+  "Montre",
+  "Boucle",
+  "Bracelets",
+  "Chapeaux",
+  "Colier",
+  "Bague",
+] as const;
 
 /**
  * Owner-only product shape including three-tier confidential pricing.

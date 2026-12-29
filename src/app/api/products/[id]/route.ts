@@ -73,7 +73,7 @@ export async function PATCH(
       .update(productPatch)
       .eq("id", id)
       .select(
-        "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, is_archived, created_at, updated_at"
+        "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, image_urls, is_archived, created_at, updated_at"
       )
       .single();
 
@@ -111,6 +111,13 @@ export async function PATCH(
       .eq("product_id", id)
       .maybeSingle();
 
+    const urls =
+      Array.isArray(updated.image_urls) && updated.image_urls.length > 0
+        ? (updated.image_urls as string[])
+        : updated.image_url
+        ? [updated.image_url]
+        : [];
+
     return NextResponse.json({
       product: {
         id: updated.id,
@@ -125,7 +132,8 @@ export async function PATCH(
         taxedPrice: Number(updated.taxed_price),
         originalPrice: Number(finalCost?.original_price ?? 0),
         minimumPrice: Number(finalCost?.minimum_price ?? 0),
-        imageUrl: updated.image_url || "",
+        imageUrl: updated.image_url || urls[0] || "",
+        imageUrls: urls,
         isArchived: Boolean(updated.is_archived),
         createdAt: updated.created_at,
         updatedAt: updated.updated_at,

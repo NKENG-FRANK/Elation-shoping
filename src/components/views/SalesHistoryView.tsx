@@ -1,39 +1,40 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ReceiptText, Search } from "lucide-react";
+import { Loader2, ReceiptText, Search, XCircle } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
+import { searchReceipts } from "@/lib/search";
 import type { EmployeeReceiptItem, OwnerReceiptItem, Receipt } from "@/lib/types";
 
 interface SalesHistoryViewProps {
   currency: string;
+  isOwner: boolean;
   receipts: Array<Receipt<EmployeeReceiptItem> | Receipt<OwnerReceiptItem>>;
   onViewReceipt: (
     receipt: Receipt<EmployeeReceiptItem> | Receipt<OwnerReceiptItem>
   ) => void;
+  onCancelSale?: (
+    receipt: Receipt<EmployeeReceiptItem> | Receipt<OwnerReceiptItem>
+  ) => Promise<void>;
 }
 
 export function SalesHistoryView({
   currency,
+  isOwner,
   receipts,
   onViewReceipt,
+  onCancelSale,
 }: SalesHistoryViewProps) {
   const { locale, t } = useI18n();
   const [query, setQuery] = useState("");
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const fmt = (amount: number) => `${currency}${Number(amount || 0).toFixed(2)}`;
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return receipts;
-    return receipts.filter(
-      (r) =>
-        String(r.receiptNumber).includes(q) ||
-        r.clientName.toLowerCase().includes(q) ||
-        (r.clientPhone || "").toLowerCase().includes(q) ||
-        r.employeeName.toLowerCase().includes(q)
-    );
-  }, [receipts, query]);
+  const filtered = useMemo(
+    () => searchReceipts(receipts, query),
+    [receipts, query]
+  );
 
   return (
     <section className="space-y-5">
@@ -120,13 +121,43 @@ export function SalesHistoryView({
                         {fmt(r.totalAmount)}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onViewReceipt(r)}
-                          className="px-2.5 py-1 rounded-md bg-black text-gold-400 hover:bg-neutral-800 text-[11px] font-semibold transition"
-                        >
-                          {t("rep.viewReceipt")}
-                        </button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onViewReceipt(r)}
+                            className="px-2.5 py-1 rounded-md bg-black text-gold-400 hover:bg-neutral-800 text-[11px] font-semibold transition"
+                          >
+                            {t("rep.viewReceipt")}
+                          </button>
+                          {isOwner && onCancelSale && (
+                            <button
+                              type="button"
+                              disabled={cancellingId === r.id}
+                              onClick={async () => {
+                                const ok = window.confirm(
+                                  t("hist.cancelConfirm", {
+                                    num: r.receiptNumber,
+                                  })
+                                );
+                                if (!ok) return;
+                                setCancellingId(r.id);
+                                try {
+                                  await onCancelSale(r);
+                                } finally {
+                                  setCancellingId(null);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-md border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50 text-[11px] font-medium inline-flex items-center gap-1 transition"
+                            >
+                              {cancellingId === r.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <XCircle className="w-3 h-3" />
+                              )}
+                              <span>{t("hist.cancelSale")}</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

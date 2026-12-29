@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getSessionUser, unauthorizedResponse } from "@/lib/auth";
+import {
+  forbiddenResponse,
+  getSessionUser,
+  unauthorizedResponse,
+} from "@/lib/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
@@ -286,4 +290,72 @@ export async function POST(req: Request) {
       err instanceof Error ? err.message : "Failed to finalize receipt.";
     return NextResponse.json({ error: message }, { status: 400 });
   }
+}
+
+/**
+ * Cancel a completed sale (OWNER ONLY):
+ * Restores product stock quantities, unlinks any stock_holds, and deletes the receipt.
+ */
+export async function DELETE(req: Request) {
+  const user = await getSessionUser();
+  if (!user) return unauthorizedResponse();
+  if (user.role !== "OWNER") return forbiddenResponse();
+
+  const { searchParams } = new URL(req.url);
+  const id = searchParams.get("id");
+  if (!id) {
+    return NextResponse.json({ error: "Missing receipt id." }, { status: 400 });
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data: receipt } = await admin
+    .from("receipts")
+    .select("id")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!receipt) {
+    return NextResponse.json({ error: "Receipt not found." }, { status: 404 });
+  }
+
+  // Restore stock for each item on the receipt
+  const { data: items } = await admin
+    .from("receipt_items")
+    .select("product_id, quantity")
+    .eq("receipt_id", id);
+
+  for (const item of items || []) {
+    if (!item.product_id) continue;
+    const { data: prod } = await admin
+      .from("products")
+      .select("stock_quantity")
+      .eq("id", item.product_id)
+      .maybeSingle();
+    if (prod) {
+      await admin
+        .from("products")
+        .update({
+          stock_quantity: Number(prod.stock_quantity) + Number(item.quantity),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", item.product_id);
+    }
+  }
+
+  // Release any stock_holds linked to this receipt
+  await admin
+    .from("stock_holds")
+    .update({ receipt_id: null })
+    .eq("receipt_id", id);
+
+  const { error: delError } = await admin
+    .from("receipts")
+    .delete()
+    .eq("id", id);
+
+  if (delError) {
+    return NextResponse.json({ error: delError.message }, { status: 400 });
+  }
+
+  return NextResponse.json({ ok: true });
 }

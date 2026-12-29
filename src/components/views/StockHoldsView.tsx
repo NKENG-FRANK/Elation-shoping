@@ -1,8 +1,17 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
-import { BookmarkCheck, CheckCircle2, Loader2, PackageOpen, RotateCcw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  BookmarkCheck,
+  CheckCircle2,
+  ChevronDown,
+  Loader2,
+  PackageOpen,
+  RotateCcw,
+  Search,
+} from "lucide-react";
 import { useI18n } from "@/lib/i18n";
+import { searchProducts } from "@/lib/search";
 import type {
   EmployeeReceiptItem,
   HoldType,
@@ -46,6 +55,19 @@ export function StockHoldsView({
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [tab, setTab] = useState<"ACTIVE" | "HISTORY">("ACTIVE");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setPickerOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
 
   const fmt = (amount: number) => `${currency}${Number(amount || 0).toFixed(2)}`;
 
@@ -57,6 +79,11 @@ export function StockHoldsView({
           p.stockQuantity - p.advancedQuantity - p.outOfShopQuantity > 0
       ),
     [products]
+  );
+
+  const filteredPickerProducts = useMemo(
+    () => searchProducts(availableProducts, pickerSearch),
+    [availableProducts, pickerSearch]
   );
 
   const selectedProduct = useMemo(
@@ -200,28 +227,120 @@ export function StockHoldsView({
         </h3>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          <div className="sm:col-span-2 lg:col-span-1">
+          <div className="sm:col-span-2 lg:col-span-1 relative" ref={pickerRef}>
             <label className="block text-xs font-medium text-neutral-600 mb-1">
               {t("hold.selectProduct")}
             </label>
-            <select
-              required
-              value={productId}
-              onChange={(e) => handleProductChange(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg outline-none focus:border-neutral-400 bg-white"
+            <button
+              type="button"
+              onClick={() => setPickerOpen((o) => !o)}
+              className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white hover:border-neutral-400 flex items-center justify-between gap-2 text-left transition"
             >
-              <option value="">{t("hold.selectPlaceholder")}</option>
-              {availableProducts.map((p) => {
-                const avail =
-                  p.stockQuantity - p.advancedQuantity - p.outOfShopQuantity;
-                return (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.size}) · {p.barcode} · {t("inv.availablePrefix")}:{" "}
-                    {avail}
-                  </option>
-                );
-              })}
-            </select>
+              {selectedProduct ? (
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 rounded-md bg-neutral-100 overflow-hidden flex-shrink-0 flex items-center justify-center text-[9px] font-semibold text-neutral-500">
+                    {selectedProduct.imageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={selectedProduct.imageUrl}
+                        alt={selectedProduct.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      selectedProduct.size
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-neutral-900 truncate">
+                      {selectedProduct.name} ({selectedProduct.size})
+                    </div>
+                    <div className="text-[10px] font-mono text-neutral-500 truncate">
+                      {selectedProduct.barcode} ·{" "}
+                      {fmt(selectedProduct.taxedPrice)}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <span className="text-neutral-400 text-sm">
+                  {t("hold.selectPlaceholder")}
+                </span>
+              )}
+              <ChevronDown className="w-4 h-4 text-neutral-400 flex-shrink-0" />
+            </button>
+
+            {pickerOpen && (
+              <div className="absolute left-0 right-0 mt-1.5 bg-white border border-neutral-200 rounded-xl shadow-xl z-30 overflow-hidden">
+                <div className="p-2 border-b border-neutral-100 flex items-center gap-2 bg-neutral-50">
+                  <Search className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />
+                  <input
+                    type="text"
+                    value={pickerSearch}
+                    onChange={(e) => setPickerSearch(e.target.value)}
+                    placeholder={t("hold.searchProductPlaceholder")}
+                    className="w-full text-xs bg-transparent outline-none text-neutral-900 placeholder:text-neutral-400"
+                    autoFocus
+                  />
+                </div>
+                <div className="max-h-64 overflow-y-auto divide-y divide-neutral-100">
+                  {filteredPickerProducts.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-neutral-400">
+                      {t("catalog.noMatch")} &quot;{pickerSearch}&quot;
+                    </div>
+                  ) : (
+                    filteredPickerProducts.map((p) => {
+                      const avail =
+                        p.stockQuantity -
+                        p.advancedQuantity -
+                        p.outOfShopQuantity;
+                      const isSelected = p.id === productId;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            handleProductChange(p.id);
+                            setPickerOpen(false);
+                            setPickerSearch("");
+                          }}
+                          className={`w-full px-3 py-2.5 flex items-center gap-3 text-left hover:bg-neutral-50 transition ${
+                            isSelected ? "bg-gold-50" : ""
+                          }`}
+                        >
+                          <div className="w-11 h-11 rounded-lg bg-neutral-100 overflow-hidden flex-shrink-0 flex items-center justify-center text-[10px] font-semibold text-neutral-500 border border-neutral-200">
+                            {p.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={p.imageUrl}
+                                alt={p.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              p.size
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-neutral-900 truncate">
+                              {p.name} ({p.size})
+                            </div>
+                            <div className="text-[10px] font-mono text-neutral-500 truncate">
+                              {p.barcode} · {p.category}
+                            </div>
+                          </div>
+                          <div className="text-right flex-shrink-0">
+                            <div className="text-xs font-bold text-neutral-900">
+                              {fmt(p.taxedPrice)}
+                            </div>
+                            <div className="text-[10px] font-semibold text-emerald-700">
+                              {t("inv.availablePrefix")}: {avail}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div>

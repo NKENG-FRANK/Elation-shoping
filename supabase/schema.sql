@@ -58,10 +58,13 @@ create table if not exists public.products (
   stock_quantity integer not null default 0 check (stock_quantity >= 0),
   taxed_price numeric(12,2) not null check (taxed_price >= 0),
   image_url text not null default '',
+  image_urls jsonb not null default '[]'::jsonb,
   is_archived boolean not null default false,
   created_at timestamptz not null default timezone('utc', now()),
   updated_at timestamptz not null default timezone('utc', now())
 );
+
+alter table public.products add column if not exists image_urls jsonb not null default '[]'::jsonb;
 
 create index if not exists idx_products_barcode on public.products (barcode);
 create index if not exists idx_products_name on public.products (lower(name));

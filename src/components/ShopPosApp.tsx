@@ -29,18 +29,22 @@ import { AuthScreen } from "@/components/AuthScreen";
 import { BarcodeCanvas } from "@/components/BarcodeCanvas";
 import { BarcodeScannerModal } from "@/components/BarcodeScannerModal";
 import { ParkedSalesModal } from "@/components/ParkedSalesModal";
+import { ProductDetailModal } from "@/components/ProductDetailModal";
+import { QuickHoldModal } from "@/components/QuickHoldModal";
 import { ReceiptModal } from "@/components/ReceiptModal";
 import { InventoryView } from "@/components/views/InventoryView";
 import { ReportingView } from "@/components/views/ReportingView";
 import { SalesHistoryView } from "@/components/views/SalesHistoryView";
 import { StockHoldsView } from "@/components/views/StockHoldsView";
 import { I18nProvider, LanguageSwitcher, useI18n } from "@/lib/i18n";
+import { searchProducts } from "@/lib/search";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   isOwnerProduct,
   type CartItem,
   type CustomerSummary,
   type EmployeeReceiptItem,
+  type HoldType,
   type OwnerProduct,
   type OwnerReceiptItem,
   type ParkedSale,
@@ -115,6 +119,11 @@ function ShopPosShell() {
   const [activeReceipt, setActiveReceipt] = useState<
     Receipt<EmployeeReceiptItem> | Receipt<OwnerReceiptItem> | null
   >(null);
+  const [detailProduct, setDetailProduct] = useState<ProductView | null>(null);
+  const [quickHoldTarget, setQuickHoldTarget] = useState<{
+    product: ProductView;
+    holdType: HoldType;
+  } | null>(null);
 
   // Setup form state
   const [setupShopName, setSetupShopName] = useState("My Clothing Shop");
@@ -349,19 +358,8 @@ function ShopPosShell() {
   };
 
   const catalogProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return products
-      .filter((p) => !p.isArchived)
-      .filter((p) => {
-        if (!q) return true;
-        return (
-          p.name.toLowerCase().includes(q) ||
-          p.size.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q) ||
-          p.barcode.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q)
-        );
-      });
+    const active = products.filter((p) => !p.isArchived);
+    return searchProducts(active, searchQuery);
   }, [products, searchQuery]);
 
   const addToCart = useCallback(
@@ -646,6 +644,23 @@ function ShopPosShell() {
     } finally {
       setBusyEmployeeId(null);
     }
+  };
+
+  const handleCancelSale = async (
+    receipt: Receipt<EmployeeReceiptItem> | Receipt<OwnerReceiptItem>
+  ) => {
+    if (!user || !isOwner) return;
+    const res = await fetch(
+      `/api/receipts?id=${encodeURIComponent(receipt.id)}`,
+      { method: "DELETE" }
+    );
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      showToast(data.error || "Failed to cancel sale.");
+      return;
+    }
+    await loadWorkspaceData(user);
+    showToast(t("toast.saleCancelled"));
   };
 
   const viewTitles: Record<ActiveView, string> = {
@@ -1041,7 +1056,12 @@ function ShopPosShell() {
                         outOfStock ? "opacity-70" : ""
                       }`}
                     >
-                      <div className="aspect-square w-full bg-neutral-100 overflow-hidden relative">
+                      <button
+                        type="button"
+                        onClick={() => setDetailProduct(p)}
+                        className="aspect-square w-full bg-neutral-100 overflow-hidden relative block text-left focus:outline-none"
+                        title={t("catalog.viewDetails")}
+                      >
                         {p.imageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
@@ -1065,6 +1085,11 @@ function ShopPosShell() {
                             ? t("common.out")
                             : `${t("common.qty")}: ${available}`}
                         </span>
+                        {p.imageUrls && p.imageUrls.length > 1 && (
+                          <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/65 text-white text-[9px] font-semibold">
+                            1/{p.imageUrls.length}
+                          </span>
+                        )}
                         {(p.advancedQuantity > 0 || p.outOfShopQuantity > 0) && (
                           <div className="absolute bottom-1.5 left-1.5 right-1.5 flex flex-wrap gap-1">
                             {p.advancedQuantity > 0 && (
@@ -1083,13 +1108,17 @@ function ShopPosShell() {
                             )}
                           </div>
                         )}
-                      </div>
+                      </button>
 
                       <div className="p-2.5 flex-1 flex flex-col justify-between gap-2">
                         <div className="space-y-1">
-                          <div className="text-xs font-semibold text-neutral-900 truncate">
+                          <button
+                            type="button"
+                            onClick={() => setDetailProduct(p)}
+                            className="text-xs font-semibold text-neutral-900 truncate block w-full text-left hover:underline"
+                          >
                             {p.name}
-                          </div>
+                          </button>
                           <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-500">
                             <span>{p.size}</span>
                             <span className="text-xs font-bold text-neutral-900">
@@ -1106,19 +1135,50 @@ function ShopPosShell() {
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={outOfStock}
-                          onClick={() => addToCart(p)}
-                          className="w-full py-2 px-2.5 rounded-lg bg-black hover:bg-neutral-800 active:bg-neutral-700 disabled:bg-neutral-200 disabled:text-neutral-400 disabled:cursor-not-allowed text-gold-400 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>
-                            {outOfStock
-                              ? t("cart.unavailable")
-                              : t("cart.addToCart")}
-                          </span>
-                        </button>
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            disabled={outOfStock}
+                            onClick={() => addToCart(p)}
+                            className="w-full py-2 px-2.5 rounded-lg bg-black hover:bg-neutral-800 active:bg-neutral-700 disabled:bg-neutral-200 disabled:text-neutral-400 disabled:cursor-not-allowed text-gold-400 text-[11px] font-semibold flex items-center justify-center gap-1.5 transition"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>
+                              {outOfStock
+                                ? t("cart.unavailable")
+                                : t("cart.addToCart")}
+                            </span>
+                          </button>
+
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              disabled={outOfStock}
+                              onClick={() =>
+                                setQuickHoldTarget({
+                                  product: p,
+                                  holdType: "ADVANCED",
+                                })
+                              }
+                              className="py-1.5 px-1.5 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-40 text-amber-900 text-[10px] font-semibold truncate transition"
+                            >
+                              {t("catalog.advanceBtn")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={outOfStock}
+                              onClick={() =>
+                                setQuickHoldTarget({
+                                  product: p,
+                                  holdType: "OUT_OF_SHOP",
+                                })
+                              }
+                              className="py-1.5 px-1.5 rounded-md border border-rose-300 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-900 text-[10px] font-semibold truncate transition"
+                            >
+                              {t("catalog.outOfShopBtn")}
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1131,8 +1191,10 @@ function ShopPosShell() {
         {view === "history" && (
           <SalesHistoryView
             currency={settings.currency}
+            isOwner={isOwner}
             receipts={receipts}
             onViewReceipt={(r) => setActiveReceipt(r)}
+            onCancelSale={handleCancelSale}
           />
         )}
 
@@ -1761,6 +1823,31 @@ function ShopPosShell() {
         shopName={settings.shopName}
         currency={settings.currency}
         onClose={() => setActiveReceipt(null)}
+      />
+
+      <ProductDetailModal
+        key={detailProduct?.id ?? "closed"}
+        product={detailProduct}
+        currency={settings.currency}
+        onClose={() => setDetailProduct(null)}
+        onAddToCart={addToCart}
+        onOpenHold={(product, holdType) =>
+          setQuickHoldTarget({ product, holdType })
+        }
+      />
+
+      <QuickHoldModal
+        key={
+          quickHoldTarget
+            ? `${quickHoldTarget.product.id}-${quickHoldTarget.holdType}`
+            : "closed"
+        }
+        product={quickHoldTarget?.product ?? null}
+        holdType={quickHoldTarget?.holdType ?? "ADVANCED"}
+        currency={settings.currency}
+        onClose={() => setQuickHoldTarget(null)}
+        onSuccess={() => loadWorkspaceData(user)}
+        onToast={showToast}
       />
 
       {/* Toast Notification */}
