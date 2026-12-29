@@ -37,7 +37,28 @@ export async function GET(req: Request) {
     query = query.eq("is_archived", false);
   }
 
-  const { data: rows, error } = await query;
+  let { data: rows, error } = await query;
+
+  // Graceful fallback if `image_urls` column hasn't been added via SQL migration yet
+  if (error && error.message?.includes("image_urls")) {
+    let fallbackQuery = admin
+      .from("products")
+      .select(
+        "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, is_archived, created_at, updated_at"
+      )
+      .order("created_at", { ascending: false });
+
+    if (!includeArchived) {
+      fallbackQuery = fallbackQuery.eq("is_archived", false);
+    }
+
+    const fallback = await fallbackQuery;
+    rows = fallback.data
+      ? fallback.data.map((r) => ({ ...r, image_urls: [] }))
+      : null;
+    error = fallback.error;
+  }
+
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -240,7 +261,7 @@ export async function POST(req: Request) {
         barcode = generateBarcode();
       }
 
-      const { data: prod, error: prodError } = await admin
+      let { data: prod, error: prodError } = await admin
         .from("products")
         .insert({
           barcode,
@@ -258,6 +279,30 @@ export async function POST(req: Request) {
           "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, image_urls, is_archived, created_at, updated_at"
         )
         .single();
+
+      if (prodError && prodError.message?.includes("image_urls")) {
+        const fallback = await admin
+          .from("products")
+          .insert({
+            barcode,
+            name: body.name.trim(),
+            category: (body.category || "vtm enfant").trim() || "vtm enfant",
+            size: variant.size,
+            description: (body.description || "").trim(),
+            stock_quantity: variant.stockQuantity,
+            taxed_price: taxedPrice,
+            image_url: primaryImageUrl,
+            is_archived: false,
+          })
+          .select(
+            "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, is_archived, created_at, updated_at"
+          )
+          .single();
+        prod = fallback.data
+          ? { ...fallback.data, image_urls: uploadedUrls }
+          : null;
+        prodError = fallback.error;
+      }
 
       if (prodError || !prod) {
         return NextResponse.json(

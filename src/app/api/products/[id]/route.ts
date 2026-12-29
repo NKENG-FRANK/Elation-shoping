@@ -68,7 +68,7 @@ export async function PATCH(
       );
     }
 
-    const { data: updated, error } = await admin
+    let { data: updated, error } = await admin
       .from("products")
       .update(productPatch)
       .eq("id", id)
@@ -76,6 +76,21 @@ export async function PATCH(
         "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, image_urls, is_archived, created_at, updated_at"
       )
       .single();
+
+    if (error && error.message?.includes("image_urls")) {
+      const fallback = await admin
+        .from("products")
+        .update(productPatch)
+        .eq("id", id)
+        .select(
+          "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, is_archived, created_at, updated_at"
+        )
+        .single();
+      updated = fallback.data
+        ? { ...fallback.data, image_urls: [] }
+        : null;
+      error = fallback.error;
+    }
 
     if (error || !updated) {
       return NextResponse.json(

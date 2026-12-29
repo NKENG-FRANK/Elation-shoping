@@ -49,25 +49,25 @@ export function ProductDetailModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/70 backdrop-blur-[2px] z-50 flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 bg-black/75 backdrop-blur-[2px] z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl border border-neutral-200 grid grid-cols-1 md:grid-cols-2"
+        className="bg-white rounded-2xl max-w-6xl w-full max-h-[94dvh] overflow-hidden shadow-2xl border border-neutral-200 grid grid-cols-1 md:grid-cols-12"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Left: Enlarged Image Gallery */}
-        <div className="bg-neutral-100 relative flex flex-col">
-          <div className="aspect-square w-full relative overflow-hidden bg-neutral-100 flex items-center justify-center">
+        {/* Left: Enlarged Full-Preview Image Gallery */}
+        <div className="md:col-span-7 bg-neutral-950 relative flex flex-col min-h-[48dvh] md:min-h-[78dvh]">
+          <div className="flex-1 w-full relative overflow-hidden bg-neutral-950 flex items-center justify-center p-3">
             {images.length > 0 ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={images[safeIdx]}
                 alt={`${product.name} ${safeIdx + 1}`}
-                className="w-full h-full object-cover"
+                className="max-w-full max-h-[65dvh] md:max-h-[72dvh] w-auto h-auto object-contain rounded-lg"
               />
             ) : (
-              <div className="text-neutral-400 text-lg font-semibold">
+              <div className="text-neutral-400 text-xl font-semibold">
                 {product.size}
               </div>
             )}
@@ -81,22 +81,22 @@ export function ProductDetailModal({
                       i === 0 ? images.length - 1 : i - 1
                     )
                   }
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center transition"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center transition border border-white/15"
                   aria-label="Previous image"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ChevronLeft className="w-5 h-5" />
                 </button>
                 <button
                   type="button"
                   onClick={() =>
                     setActiveIndex((i) => (i + 1) % images.length)
                   }
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center transition"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center transition border border-white/15"
                   aria-label="Next image"
                 >
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="w-5 h-5" />
                 </button>
-                <span className="absolute bottom-2.5 right-2.5 px-2.5 py-0.5 rounded-full bg-black/70 text-white text-[10px] font-medium">
+                <span className="absolute bottom-3 right-3 px-3 py-1 rounded-full bg-black/75 text-white text-xs font-medium border border-white/15">
                   {t("catalog.photoOf", {
                     current: safeIdx + 1,
                     total: images.length,
@@ -107,16 +107,16 @@ export function ProductDetailModal({
           </div>
 
           {images.length > 1 && (
-            <div className="p-2.5 bg-white border-t border-neutral-200 flex items-center gap-2 overflow-x-auto">
+            <div className="p-3 bg-neutral-900 border-t border-neutral-800 flex items-center justify-center gap-2.5 overflow-x-auto">
               {images.map((url, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => setActiveIndex(idx)}
-                  className={`w-12 h-12 rounded-lg overflow-hidden border-2 flex-shrink-0 transition ${
+                  className={`w-14 h-14 rounded-lg overflow-hidden border-2 flex-shrink-0 transition ${
                     idx === safeIdx
-                      ? "border-gold-400 ring-1 ring-gold-400"
-                      : "border-transparent opacity-65 hover:opacity-100"
+                      ? "border-gold-400 ring-2 ring-gold-400/40"
+                      : "border-transparent opacity-60 hover:opacity-100"
                   }`}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -132,7 +132,7 @@ export function ProductDetailModal({
         </div>
 
         {/* Right: Product Info & Actions */}
-        <div className="p-5 flex flex-col justify-between gap-4">
+        <div className="md:col-span-5 p-6 flex flex-col justify-between gap-4 overflow-y-auto max-h-[46dvh] md:max-h-[94dvh]">
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div>
