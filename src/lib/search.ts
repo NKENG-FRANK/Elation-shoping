@@ -93,6 +93,12 @@ export function searchProducts<T extends ProductView>(
     const size = normalizeText(p.size);
     const category = normalizeText(p.category);
     const description = normalizeText(p.description || "");
+    const variantColors = normalizeText(
+      (p.variants || []).map((v) => v.color).join(" ")
+    );
+    const variantSizes = normalizeText(
+      (p.variants || []).map((v) => v.size).join(" ")
+    );
 
     // Immediate top boost for exact barcode match
     if (barcode === normalizedQuery) {
@@ -108,6 +114,8 @@ export function searchProducts<T extends ProductView>(
         scoreTokenAgainstText(token, barcode) * 1.4,
         scoreTokenAgainstText(token, name) * 1.3,
         scoreTokenAgainstText(token, size) * 1.2,
+        scoreTokenAgainstText(token, variantSizes) * 1.2,
+        scoreTokenAgainstText(token, variantColors) * 1.15,
         scoreTokenAgainstText(token, category) * 1.1,
         scoreTokenAgainstText(token, description) * 0.8
       );

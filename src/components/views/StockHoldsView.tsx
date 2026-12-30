@@ -1,14 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   BookmarkCheck,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Loader2,
   PackageOpen,
+  Plus,
   RotateCcw,
   Search,
+  Wallet,
+  X,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { searchProducts } from "@/lib/search";
@@ -58,6 +62,13 @@ export function StockHoldsView({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
   const pickerRef = useRef<HTMLDivElement | null>(null);
+
+  // Installment Payment Modal & Expandable History
+  const [paymentHold, setPaymentHold] = useState<StockHold | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentNote, setPaymentNote] = useState("");
+  const [savingPayment, setSavingPayment] = useState(false);
+  const [expandedHoldId, setExpandedHoldId] = useState<string | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -194,6 +205,58 @@ export function StockHoldsView({
       onToast(t("toast.receiptCreated", { num: "" }));
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleAddPaymentSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!paymentHold) return;
+    const amt = Math.max(0, parseFloat(paymentAmount) || 0);
+    if (amt <= 0) return;
+
+    setSavingPayment(true);
+    try {
+      const res = await fetch("/api/holds", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: paymentHold.id,
+          action: "ADD_PAYMENT",
+          paymentAmount: amt,
+          paymentNote: paymentNote.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onToast(data.error || "Failed to record payment.");
+        return;
+      }
+
+      setPaymentHold(null);
+      setPaymentAmount("");
+      setPaymentNote("");
+      await onRefresh();
+
+      if (data.autoCompleted && data.receiptId) {
+        const rcpRes = await fetch("/api/receipts", { cache: "no-store" });
+        if (rcpRes.ok) {
+          const rcpData = await rcpRes.json();
+          const created = (
+            rcpData.receipts as Array<
+              Receipt<EmployeeReceiptItem> | Receipt<OwnerReceiptItem>
+            >
+          ).find((r) => r.id === data.receiptId);
+          if (created) {
+            onReceiptCreated(created);
+            onToast(t("toast.holdCompleted", { num: created.receiptNumber }));
+            return;
+          }
+        }
+      }
+
+      onToast(t("toast.paymentRecorded"));
+    } finally {
+      setSavingPayment(false);
     }
   };
 
@@ -512,8 +575,8 @@ export function StockHoldsView({
                   <th className="py-3 px-3 text-center">{t("common.qty")}</th>
                   <th className="py-3 px-4 text-right">{t("common.total")}</th>
                   {isAdvanced && (
-                    <th className="py-3 px-4 text-right">
-                      {t("hold.balanceDue")}
+                    <th className="py-3 px-4 min-w-[200px]">
+                      {t("hold.progressCol")}
                     </th>
                   )}
                   <th className="py-3 px-4">{t("common.dateAndTime")}</th>
@@ -524,102 +587,214 @@ export function StockHoldsView({
                 {filteredHolds.map((h) => {
                   const total = h.unitPrice * h.quantity;
                   const balance = Math.max(0, total - h.advancePaid);
+                  const pct =
+                    total > 0
+                      ? Math.min(100, Math.round((h.advancePaid / total) * 100))
+                      : 0;
+                  const paymentsList =
+                    h.payments && h.payments.length > 0
+                      ? h.payments
+                      : h.advancePaid > 0
+                      ? [
+                          {
+                            id: `init-${h.id}`,
+                            amount: h.advancePaid,
+                            note: "Initial advance",
+                            employeeId: h.employeeId,
+                            employeeName: h.employeeName,
+                            paidAt: h.createdAt,
+                          },
+                        ]
+                      : [];
+                  const isExpanded = expandedHoldId === h.id;
+
                   return (
-                    <tr key={h.id} className="hover:bg-neutral-50/70">
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-neutral-900">
-                          {h.clientName}
-                        </div>
-                        <div className="text-[11px] font-mono text-neutral-500">
-                          {h.clientPhone}
-                        </div>
-                        {h.notes && (
-                          <div className="text-[10px] text-neutral-400 mt-0.5">
-                            {h.notes}
+                    <Fragment key={h.id}>
+                      <tr className="hover:bg-neutral-50/70">
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-neutral-900">
+                            {h.clientName}
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-neutral-900">
-                          {h.productName} ({h.productSize})
-                        </div>
-                        <div className="text-[10px] font-mono text-neutral-400">
-                          {h.barcode}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 text-center font-semibold">
-                        {h.quantity}
-                      </td>
-                      <td className="py-3 px-4 text-right font-semibold text-neutral-900">
-                        {fmt(total)}
-                      </td>
-                      {isAdvanced && (
-                        <td className="py-3 px-4 text-right">
-                          <div className="font-bold text-amber-700">
-                            {fmt(balance)}
+                          <div className="text-[11px] font-mono text-neutral-500">
+                            {h.clientPhone}
                           </div>
-                          <div className="text-[10px] text-neutral-400">
-                            -{fmt(h.advancePaid)}
+                          {h.notes && (
+                            <div className="text-[10px] text-neutral-400 mt-0.5">
+                              {h.notes}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="font-medium text-neutral-900">
+                            {h.productName} ({h.productSize})
+                          </div>
+                          <div className="text-[10px] font-mono text-neutral-400">
+                            {h.barcode}
                           </div>
                         </td>
-                      )}
-                      <td className="py-3 px-4 text-neutral-600">
-                        <div>
-                          {new Date(h.createdAt).toLocaleDateString(
-                            locale === "fr" ? "fr-FR" : "en-US"
-                          )}
-                        </div>
-                        <div className="text-[10px] text-neutral-400">
-                          {h.employeeName}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        {h.status === "ACTIVE" ? (
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              disabled={busyId === h.id}
-                              onClick={() => handleResolve(h, "COMPLETE")}
-                              className="px-2.5 py-1.5 rounded-lg bg-black hover:bg-neutral-800 disabled:opacity-50 text-gold-400 text-[11px] font-semibold inline-flex items-center gap-1 transition"
-                            >
-                              {busyId === h.id ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <CheckCircle2 className="w-3 h-3" />
-                              )}
-                              <span>
-                                {isAdvanced
-                                  ? t("hold.completeSale")
-                                  : t("hold.markPaid")}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyId === h.id}
-                              onClick={() => handleResolve(h, "RETURN")}
-                              className="px-2.5 py-1.5 rounded-lg border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50 text-neutral-700 text-[11px] font-medium inline-flex items-center gap-1 transition"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              <span>{t("hold.markReturned")}</span>
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="text-right">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                                h.status === "COMPLETED"
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-neutral-200 text-neutral-700"
-                              }`}
-                            >
-                              {h.status === "COMPLETED"
-                                ? t("hold.statusCompleted")
-                                : t("hold.statusReturned")}
-                            </span>
-                          </div>
+                        <td className="py-3 px-3 text-center font-semibold">
+                          {h.quantity}
+                        </td>
+                        <td className="py-3 px-4 text-right font-semibold text-neutral-900">
+                          {fmt(total)}
+                        </td>
+                        {isAdvanced && (
+                          <td className="py-3 px-4">
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-semibold text-emerald-700">
+                                  {t("hold.paidLabel")}: {fmt(h.advancePaid)}
+                                </span>
+                                <span className="font-bold text-neutral-700">
+                                  {pct}%
+                                </span>
+                              </div>
+                              <div className="w-full h-2 rounded-full bg-neutral-200 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${
+                                    pct >= 100
+                                      ? "bg-emerald-600"
+                                      : "bg-gold-400"
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between text-[10px]">
+                                <span className="font-semibold text-amber-700">
+                                  {t("hold.remainingLabel")}: {fmt(balance)}
+                                </span>
+                                {paymentsList.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedHoldId(isExpanded ? null : h.id)
+                                    }
+                                    className="text-neutral-600 hover:text-black underline inline-flex items-center gap-0.5 font-medium"
+                                  >
+                                    <span>
+                                      {t("hold.paymentsCount", {
+                                        count: paymentsList.length,
+                                      })}
+                                    </span>
+                                    {isExpanded ? (
+                                      <ChevronUp className="w-3 h-3" />
+                                    ) : (
+                                      <ChevronDown className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </td>
                         )}
-                      </td>
-                    </tr>
+                        <td className="py-3 px-4 text-neutral-600">
+                          <div>
+                            {new Date(h.createdAt).toLocaleDateString(
+                              locale === "fr" ? "fr-FR" : "en-US"
+                            )}
+                          </div>
+                          <div className="text-[10px] text-neutral-400">
+                            {h.employeeName}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          {h.status === "ACTIVE" ? (
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {isAdvanced && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPaymentHold(h);
+                                    setPaymentAmount(String(balance));
+                                    setPaymentNote("");
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-gold-400 hover:bg-gold-300 text-black text-[11px] font-bold inline-flex items-center gap-1 transition"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>
+                                    {t("hold.addPaymentBtn").replace(
+                                      /^\+\s*/,
+                                      ""
+                                    )}
+                                  </span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busyId === h.id}
+                                onClick={() => handleResolve(h, "COMPLETE")}
+                                className="px-2.5 py-1.5 rounded-lg bg-black hover:bg-neutral-800 disabled:opacity-50 text-gold-400 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                              >
+                                {busyId === h.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <CheckCircle2 className="w-3 h-3" />
+                                )}
+                                <span>
+                                  {isAdvanced
+                                    ? t("hold.completeSale")
+                                    : t("hold.markPaid")}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === h.id}
+                                onClick={() => handleResolve(h, "RETURN")}
+                                className="px-2.5 py-1.5 rounded-lg border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50 text-neutral-700 text-[11px] font-medium inline-flex items-center gap-1 transition"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>{t("hold.markReturned")}</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="text-right">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  h.status === "COMPLETED"
+                                    ? "bg-emerald-100 text-emerald-700"
+                                    : "bg-neutral-200 text-neutral-700"
+                                }`}
+                              >
+                                {h.status === "COMPLETED"
+                                  ? t("hold.statusCompleted")
+                                  : t("hold.statusReturned")}
+                              </span>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                      {isAdvanced && isExpanded && paymentsList.length > 0 && (
+                        <tr className="bg-neutral-50/90">
+                          <td colSpan={7} className="px-4 py-3">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 mb-2">
+                              {t("hold.paymentHistory")}
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                              {paymentsList.map((pay) => (
+                                <div
+                                  key={pay.id}
+                                  className="p-2.5 rounded-lg bg-white border border-neutral-200 flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-emerald-700">
+                                      +{fmt(pay.amount)}
+                                    </div>
+                                    <div className="text-[10px] text-neutral-500 truncate">
+                                      {pay.note} · {pay.employeeName}
+                                    </div>
+                                  </div>
+                                  <div className="text-[10px] text-neutral-400 text-right flex-shrink-0">
+                                    {new Date(pay.paidAt).toLocaleString(
+                                      locale === "fr" ? "fr-FR" : "en-US"
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -627,6 +802,133 @@ export function StockHoldsView({
           </div>
         )}
       </div>
+
+      {/* Add Installment Payment Modal */}
+      {paymentHold && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleAddPaymentSubmit}
+            className="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-neutral-200"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-gold-600" />
+                <h3 className="text-sm font-bold text-neutral-900">
+                  {t("hold.addPaymentTitle")}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentHold(null)}
+                className="p-1 text-neutral-400 hover:text-black rounded-lg transition"
+                aria-label={t("common.close")}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 text-xs space-y-1">
+              <div className="font-bold text-neutral-900">
+                {paymentHold.clientName} · {paymentHold.clientPhone}
+              </div>
+              <div className="text-neutral-600">
+                {paymentHold.productName} ({paymentHold.productSize}) ×
+                {paymentHold.quantity}
+              </div>
+              <div className="flex items-center justify-between pt-1.5 border-t border-neutral-200 mt-1.5">
+                <span className="text-emerald-700 font-semibold">
+                  {t("hold.paidLabel")}: {fmt(paymentHold.advancePaid)}
+                </span>
+                <span className="text-amber-700 font-bold">
+                  {t("hold.remainingLabel")}:{" "}
+                  {fmt(
+                    Math.max(
+                      0,
+                      paymentHold.unitPrice * paymentHold.quantity -
+                        paymentHold.advancePaid
+                    )
+                  )}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1">
+                  {t("hold.paymentAmount")}
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  autoFocus
+                  value={paymentAmount}
+                  onChange={(e) => setPaymentAmount(e.target.value)}
+                  className="w-full px-3 py-2.5 text-sm font-bold border border-neutral-300 rounded-lg outline-none focus:border-black"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1">
+                  {t("hold.paymentNote")}
+                </label>
+                <input
+                  type="text"
+                  value={paymentNote}
+                  onChange={(e) => setPaymentNote(e.target.value)}
+                  placeholder={t("hold.paymentNotePlaceholder")}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg outline-none focus:border-neutral-400"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-gold-50 border border-gold-200">
+              <span className="text-neutral-700 font-medium">
+                {t("hold.newBalanceLabel")}:
+              </span>
+              <span className="font-bold text-neutral-900 text-sm">
+                {fmt(
+                  Math.max(
+                    0,
+                    paymentHold.unitPrice * paymentHold.quantity -
+                      paymentHold.advancePaid -
+                      (parseFloat(paymentAmount) || 0)
+                  )
+                )}
+              </span>
+            </div>
+
+            <p className="text-[10px] text-neutral-500 text-center">
+              {t("hold.autoCompleteHint")}
+            </p>
+
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={savingPayment}
+                className="flex-1 py-2.5 rounded-xl bg-black hover:bg-neutral-800 disabled:opacity-60 text-gold-400 text-xs font-semibold transition flex items-center justify-center gap-1.5"
+              >
+                {savingPayment && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>
+                  {savingPayment
+                    ? t("hold.savingPayment")
+                    : t("hold.confirmPayment")}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentHold(null)}
+                className="px-4 py-2.5 rounded-xl border border-neutral-300 text-xs font-medium hover:bg-neutral-50 transition"
+              >
+                {t("common.cancel")}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </section>
   );
 }

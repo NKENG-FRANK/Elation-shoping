@@ -11,13 +11,13 @@ import {
 } from "lucide-react";
 import { BarcodeCanvas } from "@/components/BarcodeCanvas";
 import { useI18n } from "@/lib/i18n";
-import type { HoldType, ProductView } from "@/lib/types";
+import type { HoldType, ProductVariant, ProductView } from "@/lib/types";
 
 interface ProductDetailModalProps {
   product: ProductView | null;
   currency: string;
   onClose: () => void;
-  onAddToCart: (product: ProductView) => void;
+  onAddToCart: (product: ProductView, variant?: ProductVariant) => void;
   onOpenHold: (product: ProductView, holdType: HoldType) => void;
 }
 
@@ -30,8 +30,13 @@ export function ProductDetailModal({
 }: ProductDetailModalProps) {
   const { t } = useI18n();
   const [activeIndex, setActiveIndex] = useState(0);
+  const [selectedVarIdx, setSelectedVarIdx] = useState(0);
 
   if (!product) return null;
+
+  const availableVariants = (product.variants || []).filter((v) => v.quantity > 0);
+  const selectedVariant =
+    availableVariants[selectedVarIdx] ?? availableVariants[0] ?? undefined;
 
   const images =
     product.imageUrls && product.imageUrls.length > 0
@@ -208,6 +213,30 @@ export function ProductDetailModal({
                 showText={true}
               />
             </div>
+
+            {availableVariants.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                  {t("inv.selectVariantLabel")}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {availableVariants.map((v, idx) => (
+                    <button
+                      key={`${v.color}-${v.size}`}
+                      type="button"
+                      onClick={() => setSelectedVarIdx(idx)}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                        idx === selectedVarIdx
+                          ? "bg-black text-gold-400 border-black"
+                          : "bg-white text-neutral-800 border-neutral-200 hover:border-neutral-400"
+                      }`}
+                    >
+                      {v.color} · {v.size} ({v.quantity})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2 pt-2">
@@ -215,7 +244,7 @@ export function ProductDetailModal({
               type="button"
               disabled={outOfStock}
               onClick={() => {
-                onAddToCart(product);
+                onAddToCart(product, selectedVariant);
                 onClose();
               }}
               className="w-full py-2.5 px-4 rounded-xl bg-black hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 text-gold-400 text-xs font-semibold flex items-center justify-center gap-1.5 transition"

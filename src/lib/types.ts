@@ -14,6 +14,12 @@ export interface PublicUser {
  * Employee-safe product shape.
  * Confidential pricing (`originalPrice`, `minimumPrice`) is strictly omitted.
  */
+export interface ProductVariant {
+  color: string;
+  size: string;
+  quantity: number;
+}
+
 export interface EmployeeProduct {
   id: string;
   barcode: string;
@@ -27,10 +33,20 @@ export interface EmployeeProduct {
   taxedPrice: number;
   imageUrl: string;
   imageUrls: string[];
+  variants: ProductVariant[];
   isArchived: boolean;
   createdAt: string;
   updatedAt: string;
 }
+
+export const PRODUCT_TYPES = [
+  "vtm femme",
+  "vtm homme",
+  "vtm enfant",
+  "Accessoires",
+] as const;
+
+export type ProductTypeOption = (typeof PRODUCT_TYPES)[number];
 
 export const PREDEFINED_SIZES = [
   "XS",
@@ -42,47 +58,80 @@ export const PREDEFINED_SIZES = [
   "3XL",
   "4XL",
   "5XL",
+  "One Size",
 ] as const;
 
-export const CLOTHING_CATEGORIES = [
-  "vtm enfant",
-  "vtm homme",
-  "ens pantalon dame",
-  "ens panton veste",
-  "ens jupe veste",
-  "ens jupe dame",
-  "robe soirée",
-  "robe sexy",
-  "robe travail",
-  "robe class",
-  "robe plage",
-  "pantalon dame",
-  "jupe dame",
-  "culotte jean",
-  "pantalon jean",
-  "collant",
-  "veston",
-  "hauts",
+export const PREDEFINED_COLORS = [
+  "Black",
+  "White",
+  "Beige",
+  "Brown",
+  "Navy",
+  "Blue",
+  "Red",
+  "Pink",
+  "Green",
+  "Yellow",
+  "Gold",
+  "Grey",
+  "Multicolor",
 ] as const;
 
-export const ACCESSORY_CATEGORIES = [
-  "Enfant",
-  "Sac",
-  "Ceinture",
-  "Babouche",
-  "Babouche talon",
-  "Chaussure talon",
-  "Lunette",
-  "Parfum",
-  "Produit Beauté",
-  "Makeup",
-  "Montre",
-  "Boucle",
-  "Bracelets",
-  "Chapeaux",
-  "Colier",
-  "Bague",
-] as const;
+export const CATEGORIES_BY_TYPE: Record<ProductTypeOption, readonly string[]> = {
+  "vtm femme": [
+    "ens pantalon dame",
+    "ens panton veste",
+    "ens jupe veste",
+    "ens jupe dame",
+    "robe soirée",
+    "robe sexy",
+    "robe travail",
+    "robe class",
+    "robe plage",
+    "pantalon dame",
+    "jupe dame",
+    "culotte jean",
+    "pantalon jean",
+    "collant",
+    "veston",
+    "hauts",
+  ],
+  "vtm homme": [
+    "veston",
+    "hauts",
+    "pantalon classique",
+    "pantalon jean",
+    "culotte jean",
+  ],
+  "vtm enfant": [
+    "ens jupe veste",
+    "ens jupe",
+    "robe",
+    "jupe",
+    "culotte jean",
+    "hauts",
+    "pantalon jean",
+    "collant",
+  ],
+  Accessoires: [
+    "Enfant",
+    "Sac",
+    "Ceinture",
+    "Babouche",
+    "Babouche talon",
+    "Chaussure talon",
+    "Lunette",
+    "Parfum",
+    "Produit Beauté",
+    "Makeup",
+    "Montre",
+    "Boucle",
+    "Bracelets",
+    "Chapeaux",
+    "Colier",
+    "Bague",
+  ],
+};
 
 /**
  * Owner-only product shape including three-tier confidential pricing.
@@ -143,6 +192,7 @@ export interface CartItem {
   name: string;
   category: string;
   size: string;
+  color?: string;
   imageUrl: string;
   stockQuantity: number;
   quantity: number;
@@ -218,6 +268,15 @@ export type HoldType = "ADVANCED" | "OUT_OF_SHOP";
 
 export type HoldStatus = "ACTIVE" | "COMPLETED" | "RETURNED";
 
+export interface AdvancePayment {
+  id: string;
+  amount: number;
+  note: string;
+  employeeId: string;
+  employeeName: string;
+  paidAt: string;
+}
+
 export interface StockHold {
   id: string;
   holdType: HoldType;
@@ -229,6 +288,7 @@ export interface StockHold {
   quantity: number;
   unitPrice: number;
   advancePaid: number;
+  payments: AdvancePayment[];
   clientName: string;
   clientPhone: string;
   notes: string;

@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BarChart3, Download, Loader2 } from "lucide-react";
+import {
+  BarChart3,
+  BookOpen,
+  Calculator,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Loader2,
+} from "lucide-react";
 import { MONTHS_BY_LOCALE, useI18n } from "@/lib/i18n";
 import type {
   EmployeeReceiptItem,
@@ -34,6 +42,8 @@ export function ReportingView({
   const [endDate, setEndDate] = useState("");
   const [report, setReport] = useState<ReportingResponse | null>(null);
   const [loadedKey, setLoadedKey] = useState<string>("");
+  const [showGuide, setShowGuide] = useState<boolean>(false);
+
   const currentKey = `${month}-${year}-${startDate}-${endDate}-${refreshKey}`;
   const loading = loadedKey === "";
 
@@ -75,8 +85,8 @@ export function ReportingView({
         t("inv.category"),
         t("common.size"),
         t("rep.unitsCol"),
-        t("rep.revenue"),
-        t("rep.profitWord"),
+        t("rep.moneyInLabel"),
+        t("rep.trueProfitLabel"),
         "≥ Min",
         "< Min",
       ],
@@ -105,7 +115,7 @@ export function ReportingView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-neutral-900">
@@ -114,6 +124,19 @@ export function ReportingView({
           <p className="text-sm text-neutral-500 mt-1">{t("rep.subtitle")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowGuide((s) => !s)}
+            className="px-3 py-2 rounded-lg bg-gold-50 border border-gold-300 hover:bg-gold-100 text-xs font-semibold text-neutral-900 flex items-center gap-1.5 transition"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-gold-700" />
+            <span>{showGuide ? t("rep.guideHide") : t("rep.guideToggle")}</span>
+            {showGuide ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+          </button>
           <select
             value={month}
             onChange={(e) => setMonth(Number(e.target.value))}
@@ -147,6 +170,113 @@ export function ReportingView({
           </button>
         </div>
       </header>
+
+      {/* Plain-Language Guide: How Everything Is Calculated & What Each Section Does */}
+      {showGuide && (
+        <div className="bg-white border border-gold-300 rounded-2xl p-5 space-y-5 shadow-sm">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Simple Math Formulas */}
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-neutral-800 border-b border-neutral-100 pb-2">
+                <Calculator className="w-4 h-4 text-gold-600" />
+                <span>{t("rep.guideCalcTitle")}</span>
+              </div>
+              <div className="space-y-2.5 text-xs">
+                <div className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
+                  <div className="font-bold text-neutral-900">
+                    {t("rep.calcSales")}
+                  </div>
+                  <div className="text-neutral-600 mt-0.5">
+                    {t("rep.calcSalesDesc")}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
+                  <div className="font-bold text-neutral-900">
+                    {t("rep.calcCost")}
+                  </div>
+                  <div className="text-neutral-600 mt-0.5">
+                    {t("rep.calcCostDesc")}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-emerald-50/60 border border-emerald-200/70">
+                  <div className="font-bold text-emerald-900">
+                    {t("rep.calcProfit")}
+                  </div>
+                  <div className="text-emerald-800 mt-0.5">
+                    {t("rep.calcProfitDesc")}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
+                  <div className="font-bold text-neutral-900">
+                    {t("rep.calcMargin")}
+                  </div>
+                  <div className="text-neutral-600 mt-0.5">
+                    {t("rep.calcMarginDesc")}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-amber-50/60 border border-amber-200/70">
+                  <div className="font-bold text-amber-900">
+                    {t("rep.calcMin")}
+                  </div>
+                  <div className="text-amber-800 mt-0.5">
+                    {t("rep.calcMinDesc")}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Function of Every Section */}
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-neutral-800 border-b border-neutral-100 pb-2">
+                <BookOpen className="w-4 h-4 text-gold-600" />
+                <span>{t("rep.guideSectionsTitle")}</span>
+              </div>
+              <div className="space-y-2.5 text-xs">
+                <div className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
+                  <div className="font-bold text-neutral-900">
+                    {t("rep.secMonthlyTitle")}
+                  </div>
+                  <div className="text-neutral-600 mt-0.5">
+                    {t("rep.secMonthlyDesc")}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
+                  <div className="font-bold text-neutral-900">
+                    {t("rep.secYearlyTitle")}
+                  </div>
+                  <div className="text-neutral-600 mt-0.5">
+                    {t("rep.secYearlyDesc")}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
+                  <div className="font-bold text-neutral-900">
+                    {t("rep.secCustomTitle")}
+                  </div>
+                  <div className="text-neutral-600 mt-0.5">
+                    {t("rep.secCustomDesc")}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
+                  <div className="font-bold text-neutral-900">
+                    {t("rep.secCategoryTitle")}
+                  </div>
+                  <div className="text-neutral-600 mt-0.5">
+                    {t("rep.secCategoryDesc")}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-neutral-50 border border-neutral-100">
+                  <div className="font-bold text-neutral-900">
+                    {t("rep.secReceiptsTitle")}
+                  </div>
+                  <div className="text-neutral-600 mt-0.5">
+                    {t("rep.secReceiptsDesc")}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Custom Date Range Filter */}
       <div className="bg-white border border-neutral-200 rounded-xl p-4 flex flex-wrap items-center gap-3 text-xs">
@@ -215,13 +345,15 @@ export function ReportingView({
               </div>
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="p-3 rounded-lg bg-neutral-50">
-                  <div className="text-neutral-500">{t("rep.revenue")}</div>
+                  <div className="text-neutral-500">{t("rep.moneyInLabel")}</div>
                   <div className="text-lg font-bold text-neutral-900 mt-0.5">
                     {fmt(report.monthly.revenue)}
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-neutral-50">
-                  <div className="text-neutral-500">{t("rep.netProfit")}</div>
+                  <div className="text-neutral-500">
+                    {t("rep.trueProfitLabel")}
+                  </div>
                   <div
                     className={`text-lg font-bold mt-0.5 ${
                       report.monthly.netProfit >= 0
@@ -233,13 +365,15 @@ export function ReportingView({
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-neutral-50">
-                  <div className="text-neutral-500">{t("rep.profitMargin")}</div>
+                  <div className="text-neutral-500">
+                    {t("rep.marginOut100Label")}
+                  </div>
                   <div className="text-lg font-bold text-neutral-900 mt-0.5">
                     {report.monthly.marginPct.toFixed(1)}%
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-neutral-50">
-                  <div className="text-neutral-500">{t("rep.originalCost")}</div>
+                  <div className="text-neutral-500">{t("rep.costPaidLabel")}</div>
                   <div className="text-lg font-bold text-neutral-700 mt-0.5">
                     {fmt(report.monthly.cost)}
                   </div>
@@ -248,16 +382,17 @@ export function ReportingView({
               <div className="text-xs space-y-1.5 pt-2 border-t border-neutral-100">
                 <div className="flex justify-between">
                   <span className="text-neutral-600">
-                    {t("rep.soldAboveMin")} ({report.monthly.aboveOrAtMinCount}{" "}
+                    {t("rep.soldAbovePlain")} ({report.monthly.aboveOrAtMinCount}{" "}
                     {t("common.units")})
                   </span>
                   <span className="font-semibold text-emerald-700">
-                    {fmt(report.monthly.aboveOrAtMinProfit)} {t("rep.profitWord")}
+                    {fmt(report.monthly.aboveOrAtMinProfit)}{" "}
+                    {t("rep.profitWord")}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-neutral-600">
-                    {t("rep.soldBelowMin")} ({report.monthly.belowMinCount}{" "}
+                    {t("rep.soldBelowPlain")} ({report.monthly.belowMinCount}{" "}
                     {t("common.units")})
                   </span>
                   <span className="font-semibold text-amber-700">
@@ -280,13 +415,15 @@ export function ReportingView({
               </div>
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="p-3 rounded-lg bg-neutral-50">
-                  <div className="text-neutral-500">{t("rep.revenue")}</div>
+                  <div className="text-neutral-500">{t("rep.moneyInLabel")}</div>
                   <div className="text-lg font-bold text-neutral-900 mt-0.5">
                     {fmt(report.yearly.revenue)}
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-neutral-50">
-                  <div className="text-neutral-500">{t("rep.netProfit")}</div>
+                  <div className="text-neutral-500">
+                    {t("rep.trueProfitLabel")}
+                  </div>
                   <div
                     className={`text-lg font-bold mt-0.5 ${
                       report.yearly.netProfit >= 0
@@ -298,13 +435,15 @@ export function ReportingView({
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-neutral-50">
-                  <div className="text-neutral-500">{t("rep.profitMargin")}</div>
+                  <div className="text-neutral-500">
+                    {t("rep.marginOut100Label")}
+                  </div>
                   <div className="text-lg font-bold text-neutral-900 mt-0.5">
                     {report.yearly.marginPct.toFixed(1)}%
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-neutral-50">
-                  <div className="text-neutral-500">{t("rep.originalCost")}</div>
+                  <div className="text-neutral-500">{t("rep.costPaidLabel")}</div>
                   <div className="text-lg font-bold text-neutral-700 mt-0.5">
                     {fmt(report.yearly.cost)}
                   </div>
@@ -313,16 +452,17 @@ export function ReportingView({
               <div className="text-xs space-y-1.5 pt-2 border-t border-neutral-100">
                 <div className="flex justify-between">
                   <span className="text-neutral-600">
-                    {t("rep.soldAboveMin")} ({report.yearly.aboveOrAtMinCount}{" "}
+                    {t("rep.soldAbovePlain")} ({report.yearly.aboveOrAtMinCount}{" "}
                     {t("common.units")})
                   </span>
                   <span className="font-semibold text-emerald-700">
-                    {fmt(report.yearly.aboveOrAtMinProfit)} {t("rep.profitWord")}
+                    {fmt(report.yearly.aboveOrAtMinProfit)}{" "}
+                    {t("rep.profitWord")}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-neutral-600">
-                    {t("rep.soldBelowMin")} ({report.yearly.belowMinCount}{" "}
+                    {t("rep.soldBelowPlain")} ({report.yearly.belowMinCount}{" "}
                     {t("common.units")})
                   </span>
                   <span className="font-semibold text-amber-700">
@@ -346,13 +486,15 @@ export function ReportingView({
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
                 <div className="p-3 rounded-lg bg-gold-50">
-                  <div className="text-neutral-600">{t("rep.revenue")}</div>
+                  <div className="text-neutral-600">{t("rep.moneyInLabel")}</div>
                   <div className="font-bold text-neutral-900 text-base">
                     {fmt(report.custom.revenue)}
                   </div>
                 </div>
                 <div className="p-3 rounded-lg bg-gold-50">
-                  <div className="text-neutral-600">{t("rep.netProfit")}</div>
+                  <div className="text-neutral-600">
+                    {t("rep.trueProfitLabel")}
+                  </div>
                   <div className="font-bold text-emerald-700 text-base">
                     {fmt(report.custom.netProfit)}
                   </div>
@@ -433,10 +575,10 @@ export function ReportingView({
                         </th>
                         <th className="py-2.5 px-3 text-center">≥ Min / &lt; Min</th>
                         <th className="py-2.5 px-4 text-right">
-                          {t("rep.revenue")}
+                          {t("rep.moneyInLabel")}
                         </th>
                         <th className="py-2.5 px-4 text-right">
-                          {t("rep.profitWord")}
+                          {t("rep.trueProfitLabel")}
                         </th>
                       </tr>
                     </thead>

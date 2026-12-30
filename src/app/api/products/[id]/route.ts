@@ -8,6 +8,7 @@ import {
   createSupabaseAdminClient,
   uploadProductImageIfDataUrl,
 } from "@/lib/supabase/admin";
+import type { ProductVariant } from "@/lib/types";
 
 export async function PATCH(
   req: Request,
@@ -25,6 +26,7 @@ export async function PATCH(
       size: string;
       description: string;
       stockQuantity: number;
+      variants: ProductVariant[];
       originalPrice: number;
       minimumPrice: number;
       taxedPrice: number;
@@ -52,11 +54,29 @@ export async function PATCH(
     if (body.size !== undefined) productPatch.size = body.size.trim();
     if (body.description !== undefined)
       productPatch.description = body.description.trim();
-    if (body.stockQuantity !== undefined)
+    if (Array.isArray(body.variants)) {
+      const cleaned = body.variants.map((v) => ({
+        color: String(v.color || "Standard").trim() || "Standard",
+        size: String(v.size || "One Size").trim() || "One Size",
+        quantity: Math.max(0, Math.floor(Number(v.quantity) || 0)),
+      }));
+      productPatch.variants = cleaned;
+      productPatch.stock_quantity = cleaned.reduce(
+        (sum, v) => sum + v.quantity,
+        0
+      );
+      const uniqueSizes = Array.from(
+        new Set(cleaned.filter((v) => v.quantity > 0).map((v) => v.size))
+      );
+      if (uniqueSizes.length > 0) {
+        productPatch.size = uniqueSizes.join(", ");
+      }
+    } else if (body.stockQuantity !== undefined) {
       productPatch.stock_quantity = Math.max(
         0,
         Math.floor(Number(body.stockQuantity) || 0)
       );
+    }
     if (body.taxedPrice !== undefined)
       productPatch.taxed_price = Math.max(0, Number(body.taxedPrice) || 0);
     if (body.isArchived !== undefined)
@@ -73,21 +93,27 @@ export async function PATCH(
       .update(productPatch)
       .eq("id", id)
       .select(
-        "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, image_urls, is_archived, created_at, updated_at"
+        "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, image_urls, variants, is_archived, created_at, updated_at"
       )
       .single();
 
-    if (error && error.message?.includes("image_urls")) {
+    if (
+      error &&
+      (error.message?.includes("image_urls") ||
+        error.message?.includes("variants"))
+    ) {
+      const safePatch = { ...productPatch };
+      delete safePatch.variants;
       const fallback = await admin
         .from("products")
-        .update(productPatch)
+        .update(safePatch)
         .eq("id", id)
         .select(
           "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, is_archived, created_at, updated_at"
         )
         .single();
       updated = fallback.data
-        ? { ...fallback.data, image_urls: [] }
+        ? { ...fallback.data, image_urls: [], variants: [] }
         : null;
       error = fallback.error;
     }
@@ -149,6 +175,9 @@ export async function PATCH(
         minimumPrice: Number(finalCost?.minimum_price ?? 0),
         imageUrl: updated.image_url || urls[0] || "",
         imageUrls: urls,
+        variants: Array.isArray((updated as { variants?: unknown }).variants)
+          ? ((updated as { variants?: unknown }).variants as ProductVariant[])
+          : [],
         isArchived: Boolean(updated.is_archived),
         createdAt: updated.created_at,
         updatedAt: updated.updated_at,

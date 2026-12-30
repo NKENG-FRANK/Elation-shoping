@@ -9,11 +9,25 @@ import {
   createSupabaseAdminClient,
   uploadProductImageIfDataUrl,
 } from "@/lib/supabase/admin";
-import type { EmployeeProduct, OwnerProduct } from "@/lib/types";
+import type { EmployeeProduct, OwnerProduct, ProductVariant } from "@/lib/types";
 
 function generateBarcode(): string {
   const num = crypto.randomInt(100000, 999999);
   return `SHP-${num}`;
+}
+
+function normalizeVariants(raw: unknown): ProductVariant[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((v) => {
+      const obj = v as Partial<ProductVariant>;
+      return {
+        color: String(obj.color || "Standard").trim() || "Standard",
+        size: String(obj.size || "One Size").trim() || "One Size",
+        quantity: Math.max(0, Math.floor(Number(obj.quantity ?? 0) || 0)),
+      };
+    })
+    .filter((v) => v.quantity >= 0);
 }
 
 export async function GET(req: Request) {
@@ -29,7 +43,7 @@ export async function GET(req: Request) {
   let query = admin
     .from("products")
     .select(
-      "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, image_urls, is_archived, created_at, updated_at"
+      "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, image_urls, variants, is_archived, created_at, updated_at"
     )
     .order("created_at", { ascending: false });
 
@@ -39,8 +53,11 @@ export async function GET(req: Request) {
 
   let { data: rows, error } = await query;
 
-  // Graceful fallback if `image_urls` column hasn't been added via SQL migration yet
-  if (error && error.message?.includes("image_urls")) {
+  // Graceful fallback if `image_urls` or `variants` columns haven't been added via SQL migration yet
+  if (
+    error &&
+    (error.message?.includes("image_urls") || error.message?.includes("variants"))
+  ) {
     let fallbackQuery = admin
       .from("products")
       .select(
@@ -54,7 +71,7 @@ export async function GET(req: Request) {
 
     const fallback = await fallbackQuery;
     rows = fallback.data
-      ? fallback.data.map((r) => ({ ...r, image_urls: [] }))
+      ? fallback.data.map((r) => ({ ...r, image_urls: [], variants: [] }))
       : null;
     error = fallback.error;
   }
@@ -119,6 +136,7 @@ export async function GET(req: Request) {
         taxedPrice: Number(r.taxed_price),
         imageUrl: r.image_url || urls[0] || "",
         imageUrls: urls,
+        variants: normalizeVariants((r as { variants?: unknown }).variants),
         isArchived: Boolean(r.is_archived),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
@@ -168,6 +186,7 @@ export async function GET(req: Request) {
       minimumPrice: cost?.minimum ?? 0,
       imageUrl: r.image_url || urls[0] || "",
       imageUrls: urls,
+      variants: normalizeVariants((r as { variants?: unknown }).variants),
       isArchived: Boolean(r.is_archived),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -189,7 +208,7 @@ export async function POST(req: Request) {
       size?: string;
       description?: string;
       stockQuantity?: number;
-      variants?: Array<{ size: string; stockQuantity: number }>;
+      variants?: Array<{ color?: string; size?: string; quantity?: number; stockQuantity?: number }>;
       originalPrice?: number;
       minimumPrice?: number;
       taxedPrice?: number;
@@ -197,19 +216,24 @@ export async function POST(req: Request) {
       imageUrls?: string[];
     };
 
-    const variantList =
+    const variantList: ProductVariant[] =
       Array.isArray(body.variants) && body.variants.length > 0
         ? body.variants
             .map((v) => ({
+              color: (v.color || "Standard").trim() || "Standard",
               size: (v.size || "").trim(),
-              stockQuantity: Math.max(0, Math.floor(Number(v.stockQuantity) || 0)),
+              quantity: Math.max(
+                0,
+                Math.floor(Number(v.quantity ?? v.stockQuantity ?? 0) || 0)
+              ),
             }))
-            .filter((v) => v.size && v.stockQuantity > 0)
+            .filter((v) => v.size && v.quantity > 0)
         : body.size?.trim()
         ? [
             {
+              color: "Standard",
               size: body.size.trim(),
-              stockQuantity: Math.max(
+              quantity: Math.max(
                 0,
                 Math.floor(Number(body.stockQuantity ?? 0) || 0)
               ),
@@ -219,7 +243,10 @@ export async function POST(req: Request) {
 
     if (!body.name?.trim() || variantList.length === 0) {
       return NextResponse.json(
-        { error: "Product name and at least one size with quantity > 0 are required." },
+        {
+          error:
+            "Product type/name and at least one color/size variant with quantity > 0 are required.",
+        },
         { status: 400 }
       );
     }
@@ -232,121 +259,123 @@ export async function POST(req: Request) {
 
     const admin = createSupabaseAdminClient();
 
-    // Upload images once so all size variants share the hosted URLs
-    const batchKey = `item-${Date.now()}`;
+    let barcode = generateBarcode();
+    for (let i = 0; i < 8; i++) {
+      const { data: existing } = await admin
+        .from("products")
+        .select("id")
+        .eq("barcode", barcode)
+        .maybeSingle();
+      if (!existing) break;
+      barcode = generateBarcode();
+    }
+
     const uploadedUrls: string[] = [];
     for (let idx = 0; idx < rawImages.length; idx++) {
       const url = await uploadProductImageIfDataUrl(
         rawImages[idx],
-        `${batchKey}-${idx + 1}`
+        `${barcode}-${idx + 1}`
       );
       if (url) uploadedUrls.push(url);
     }
     const primaryImageUrl = uploadedUrls[0] || "";
 
+    const totalStock = variantList.reduce((sum, v) => sum + v.quantity, 0);
+    const uniqueSizes = Array.from(new Set(variantList.map((v) => v.size)));
+    const sizeSummary = uniqueSizes.join(", ");
+
     const taxedPrice = Math.max(0, Number(body.taxedPrice ?? 0) || 0);
     const originalPrice = Math.max(0, Number(body.originalPrice ?? 0) || 0);
     const minimumPrice = Math.max(0, Number(body.minimumPrice ?? 0) || 0);
-    const createdProducts: OwnerProduct[] = [];
 
-    for (const variant of variantList) {
-      let barcode = generateBarcode();
-      for (let i = 0; i < 8; i++) {
-        const { data: existing } = await admin
-          .from("products")
-          .select("id")
-          .eq("barcode", barcode)
-          .maybeSingle();
-        if (!existing) break;
-        barcode = generateBarcode();
-      }
+    let { data: prod, error: prodError } = await admin
+      .from("products")
+      .insert({
+        barcode,
+        name: body.name.trim(),
+        category: (body.category || "ens pantalon dame").trim(),
+        size: sizeSummary,
+        description: (body.description || "").trim(),
+        stock_quantity: totalStock,
+        taxed_price: taxedPrice,
+        image_url: primaryImageUrl,
+        image_urls: uploadedUrls,
+        variants: variantList,
+        is_archived: false,
+      })
+      .select(
+        "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, image_urls, variants, is_archived, created_at, updated_at"
+      )
+      .single();
 
-      let { data: prod, error: prodError } = await admin
+    if (
+      prodError &&
+      (prodError.message?.includes("image_urls") ||
+        prodError.message?.includes("variants"))
+    ) {
+      const fallback = await admin
         .from("products")
         .insert({
           barcode,
           name: body.name.trim(),
-          category: (body.category || "vtm enfant").trim() || "vtm enfant",
-          size: variant.size,
+          category: (body.category || "ens pantalon dame").trim(),
+          size: sizeSummary,
           description: (body.description || "").trim(),
-          stock_quantity: variant.stockQuantity,
+          stock_quantity: totalStock,
           taxed_price: taxedPrice,
           image_url: primaryImageUrl,
-          image_urls: uploadedUrls,
           is_archived: false,
         })
         .select(
-          "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, image_urls, is_archived, created_at, updated_at"
+          "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, is_archived, created_at, updated_at"
         )
         .single();
-
-      if (prodError && prodError.message?.includes("image_urls")) {
-        const fallback = await admin
-          .from("products")
-          .insert({
-            barcode,
-            name: body.name.trim(),
-            category: (body.category || "vtm enfant").trim() || "vtm enfant",
-            size: variant.size,
-            description: (body.description || "").trim(),
-            stock_quantity: variant.stockQuantity,
-            taxed_price: taxedPrice,
-            image_url: primaryImageUrl,
-            is_archived: false,
-          })
-          .select(
-            "id, barcode, name, category, size, description, stock_quantity, taxed_price, image_url, is_archived, created_at, updated_at"
-          )
-          .single();
-        prod = fallback.data
-          ? { ...fallback.data, image_urls: uploadedUrls }
-          : null;
-        prodError = fallback.error;
-      }
-
-      if (prodError || !prod) {
-        return NextResponse.json(
-          { error: prodError?.message || "Failed to create product." },
-          { status: 400 }
-        );
-      }
-
-      const { error: costError } = await admin.from("product_costs").insert({
-        product_id: prod.id,
-        original_price: originalPrice,
-        minimum_price: minimumPrice,
-      });
-
-      if (costError) {
-        await admin.from("products").delete().eq("id", prod.id);
-        return NextResponse.json({ error: costError.message }, { status: 400 });
-      }
-
-      createdProducts.push({
-        id: prod.id,
-        barcode: prod.barcode,
-        name: prod.name,
-        category: prod.category,
-        size: prod.size,
-        description: prod.description || "",
-        stockQuantity: Number(prod.stock_quantity),
-        advancedQuantity: 0,
-        outOfShopQuantity: 0,
-        taxedPrice: Number(prod.taxed_price),
-        originalPrice,
-        minimumPrice,
-        imageUrl: prod.image_url || "",
-        imageUrls: uploadedUrls,
-        isArchived: Boolean(prod.is_archived),
-        createdAt: prod.created_at,
-        updatedAt: prod.updated_at,
-      });
+      prod = fallback.data
+        ? { ...fallback.data, image_urls: uploadedUrls, variants: variantList }
+        : null;
+      prodError = fallback.error;
     }
 
-    return NextResponse.json(
-      { product: createdProducts[0], products: createdProducts },
-      { status: 201 }
-    );
+    if (prodError || !prod) {
+      return NextResponse.json(
+        { error: prodError?.message || "Failed to create product." },
+        { status: 400 }
+      );
+    }
+
+    const { error: costError } = await admin.from("product_costs").insert({
+      product_id: prod.id,
+      original_price: originalPrice,
+      minimum_price: minimumPrice,
+    });
+
+    if (costError) {
+      await admin.from("products").delete().eq("id", prod.id);
+      return NextResponse.json({ error: costError.message }, { status: 400 });
+    }
+
+    const product: OwnerProduct = {
+      id: prod.id,
+      barcode: prod.barcode,
+      name: prod.name,
+      category: prod.category,
+      size: prod.size,
+      description: prod.description || "",
+      stockQuantity: Number(prod.stock_quantity),
+      advancedQuantity: 0,
+      outOfShopQuantity: 0,
+      taxedPrice: Number(prod.taxed_price),
+      originalPrice,
+      minimumPrice,
+      imageUrl: prod.image_url || "",
+      imageUrls: uploadedUrls,
+      variants: variantList,
+      isArchived: Boolean(prod.is_archived),
+      createdAt: prod.created_at,
+      updatedAt: prod.updated_at,
+    };
+
+    return NextResponse.json({ product }, { status: 201 });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to create product.";

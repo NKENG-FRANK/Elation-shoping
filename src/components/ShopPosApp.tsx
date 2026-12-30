@@ -28,6 +28,7 @@ import {
 import { AuthScreen } from "@/components/AuthScreen";
 import { BarcodeCanvas } from "@/components/BarcodeCanvas";
 import { BarcodeScannerModal } from "@/components/BarcodeScannerModal";
+import { InstallPromptBanner } from "@/components/InstallPromptBanner";
 import { ParkedSalesModal } from "@/components/ParkedSalesModal";
 import { ProductDetailModal } from "@/components/ProductDetailModal";
 import { QuickHoldModal } from "@/components/QuickHoldModal";
@@ -48,6 +49,7 @@ import {
   type OwnerProduct,
   type OwnerReceiptItem,
   type ParkedSale,
+  type ProductVariant,
   type ProductView,
   type PublicUser,
   type Receipt,
@@ -69,6 +71,7 @@ export function ShopPosApp() {
   return (
     <I18nProvider>
       <ShopPosShell />
+      <InstallPromptBanner />
     </I18nProvider>
   );
 }
@@ -363,22 +366,41 @@ function ShopPosShell() {
   }, [products, searchQuery]);
 
   const addToCart = useCallback(
-    (prod: ProductView) => {
+    (prod: ProductView, chosenVariant?: ProductVariant) => {
       const available =
         prod.stockQuantity - prod.advancedQuantity - prod.outOfShopQuantity;
       if (available <= 0) {
         showToast(t("toast.outOfStock"));
         return;
       }
+      const fallbackVariant =
+        chosenVariant ??
+        (prod.variants || []).find((v) => v.quantity > 0) ??
+        undefined;
+      const variantColor = fallbackVariant?.color;
+      const variantSize = fallbackVariant?.size ?? prod.size;
+
       setCart((prev) => {
-        const existing = prev.find((i) => i.productId === prod.id);
+        const existing = prev.find(
+          (i) =>
+            i.productId === prod.id &&
+            (i.color || "") === (variantColor || "") &&
+            i.size === variantSize
+        );
         if (existing) {
-          if (existing.quantity >= available) {
+          const totalInCartForProd = prev
+            .filter((i) => i.productId === prod.id)
+            .reduce((s, i) => s + i.quantity, 0);
+          if (totalInCartForProd >= available) {
             showToast(t("toast.onlyInStock", { count: available }));
             return prev;
           }
           return prev.map((i) =>
-            i.productId === prod.id ? { ...i, quantity: i.quantity + 1 } : i
+            i.productId === prod.id &&
+            (i.color || "") === (variantColor || "") &&
+            i.size === variantSize
+              ? { ...i, quantity: i.quantity + 1 }
+              : i
           );
         }
         return [
@@ -388,7 +410,8 @@ function ShopPosShell() {
             barcode: prod.barcode,
             name: prod.name,
             category: prod.category,
-            size: prod.size,
+            size: variantSize,
+            color: variantColor,
             imageUrl: prod.imageUrl,
             stockQuantity: available,
             quantity: 1,
@@ -482,6 +505,8 @@ function ShopPosShell() {
             productId: i.productId,
             quantity: i.quantity,
             soldPrice: i.soldPrice,
+            color: i.color,
+            size: i.size,
           })),
         }),
       });
@@ -1120,11 +1145,26 @@ function ShopPosShell() {
                             {p.name}
                           </button>
                           <div className="flex items-center justify-between gap-1 text-[10px] text-neutral-500">
-                            <span>{p.size}</span>
+                            <span className="truncate">{p.category}</span>
                             <span className="text-xs font-bold text-neutral-900">
                               {fmtMoney(p.taxedPrice)}
                             </span>
                           </div>
+                          {p.variants && p.variants.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {p.variants
+                                .filter((v) => v.quantity > 0)
+                                .slice(0, 4)
+                                .map((v, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="px-1.5 py-0.5 rounded bg-neutral-100 border border-neutral-200 text-[9px] font-medium text-neutral-700"
+                                  >
+                                    {v.color}·{v.size} ({v.quantity})
+                                  </span>
+                                ))}
+                            </div>
+                          )}
                           <div className="pt-1 flex justify-center bg-neutral-50 rounded-md p-1 border border-neutral-100">
                             <BarcodeCanvas
                               value={p.barcode}
@@ -1638,7 +1678,7 @@ function ShopPosShell() {
 
               return (
                 <div
-                  key={item.productId}
+                  key={`${item.productId}-${item.color || ""}-${item.size}`}
                   className="py-3 grid grid-cols-12 items-center gap-1 text-xs"
                 >
                   <div className="col-span-5 flex items-center gap-2 min-w-0">
@@ -1658,8 +1698,9 @@ function ShopPosShell() {
                       <div className="font-semibold text-neutral-900 truncate">
                         {item.name}
                       </div>
-                      <div className="text-[10px] font-mono text-neutral-400 truncate">
-                        {item.barcode}
+                      <div className="text-[10px] font-mono text-neutral-500 truncate">
+                        {item.color ? `${item.color} · ` : ""}
+                        {item.size} · {item.barcode}
                       </div>
                       {isOwnerBelowMin && (
                         <span className="text-[9px] text-amber-600 font-semibold">

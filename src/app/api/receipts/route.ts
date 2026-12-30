@@ -232,7 +232,13 @@ export async function POST(req: Request) {
       clientPhone?: string;
       discount?: number;
       promo?: number;
-      items?: Array<{ productId: string; quantity: number; soldPrice: number }>;
+      items?: Array<{
+        productId: string;
+        quantity: number;
+        soldPrice: number;
+        color?: string;
+        size?: string;
+      }>;
     };
 
     const clientName = (body.clientName || "").trim();
@@ -282,6 +288,54 @@ export async function POST(req: Request) {
       .from("receipts")
       .update({ client_phone: clientPhone })
       .eq("id", receiptId as string);
+
+    // Sync variant quantities & receipt_items size label if color/size were selected
+    for (const item of body.items) {
+      if (!item.size && !item.color) continue;
+      const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
+
+      if (item.color) {
+        const label = item.size ? `${item.color} · ${item.size}` : item.color;
+        await admin
+          .from("receipt_items")
+          .update({ size: label })
+          .eq("receipt_id", receiptId as string)
+          .eq("product_id", item.productId);
+      }
+
+      const { data: prodRow } = await admin
+        .from("products")
+        .select("variants")
+        .eq("id", item.productId)
+        .maybeSingle();
+
+      const variants = Array.isArray(prodRow?.variants)
+        ? (prodRow.variants as Array<{
+            color: string;
+            size: string;
+            quantity: number;
+          }>)
+        : [];
+
+      if (variants.length > 0) {
+        let remainingToDeduct = qty;
+        const updatedVariants = variants.map((v) => {
+          if (remainingToDeduct <= 0) return v;
+          const colorMatch = !item.color || v.color === item.color;
+          const sizeMatch = !item.size || v.size === item.size;
+          if (colorMatch && sizeMatch && v.quantity > 0) {
+            const take = Math.min(v.quantity, remainingToDeduct);
+            remainingToDeduct -= take;
+            return { ...v, quantity: v.quantity - take };
+          }
+          return v;
+        });
+        await admin
+          .from("products")
+          .update({ variants: updatedVariants })
+          .eq("id", item.productId);
+      }
+    }
 
     const receipt = await loadReceiptById(receiptId as string, user.role);
     return NextResponse.json({ receipt }, { status: 201 });

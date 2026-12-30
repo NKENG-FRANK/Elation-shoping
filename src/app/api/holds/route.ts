@@ -1,8 +1,9 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getSessionUser, unauthorizedResponse } from "@/lib/auth";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import type { HoldType, StockHold } from "@/lib/types";
+import type { AdvancePayment, HoldType, StockHold } from "@/lib/types";
 
 function mapRow(row: Record<string, unknown>): StockHold {
   return {
@@ -16,6 +17,9 @@ function mapRow(row: Record<string, unknown>): StockHold {
     quantity: Number(row.quantity),
     unitPrice: Number(row.unit_price ?? 0),
     advancePaid: Number(row.advance_paid ?? 0),
+    payments: Array.isArray(row.payments)
+      ? (row.payments as AdvancePayment[])
+      : [],
     clientName: String(row.client_name),
     clientPhone: String(row.client_phone),
     notes: String(row.notes ?? ""),
@@ -127,7 +131,21 @@ export async function POST(req: Request) {
         ? Math.max(0, Number(body.advancePaid ?? 0) || 0)
         : 0;
 
-    const { data: inserted, error } = await admin
+    const initialPayments: AdvancePayment[] =
+      holdType === "ADVANCED" && advancePaid > 0
+        ? [
+            {
+              id: `pay_${crypto.randomUUID()}`,
+              amount: advancePaid,
+              note: "Initial advance",
+              employeeId: user.id,
+              employeeName: user.name,
+              paidAt: new Date().toISOString(),
+            },
+          ]
+        : [];
+
+    let { data: inserted, error } = await admin
       .from("stock_holds")
       .insert({
         hold_type: holdType,
@@ -139,6 +157,7 @@ export async function POST(req: Request) {
         quantity,
         unit_price: unitPrice,
         advance_paid: advancePaid,
+        payments: initialPayments,
         client_name: clientName,
         client_phone: clientPhone,
         notes: (body.notes || "").trim(),
@@ -147,6 +166,31 @@ export async function POST(req: Request) {
       })
       .select("*")
       .single();
+
+    if (error && error.message?.includes("payments")) {
+      const fallback = await admin
+        .from("stock_holds")
+        .insert({
+          hold_type: holdType,
+          status: "ACTIVE",
+          product_id: prod.id,
+          barcode: prod.barcode,
+          product_name: prod.name,
+          product_size: prod.size,
+          quantity,
+          unit_price: unitPrice,
+          advance_paid: advancePaid,
+          client_name: clientName,
+          client_phone: clientPhone,
+          notes: (body.notes || "").trim(),
+          employee_id: user.id,
+          employee_name: user.name,
+        })
+        .select("*")
+        .single();
+      inserted = fallback.data;
+      error = fallback.error;
+    }
 
     if (error || !inserted) {
       return NextResponse.json(
@@ -173,11 +217,18 @@ export async function PATCH(req: Request) {
   try {
     const body = (await req.json()) as {
       id?: string;
-      action?: "COMPLETE" | "RETURN";
+      action?: "COMPLETE" | "RETURN" | "ADD_PAYMENT";
       soldPrice?: number;
+      paymentAmount?: number;
+      paymentNote?: string;
     };
 
-    if (!body.id || (body.action !== "COMPLETE" && body.action !== "RETURN")) {
+    if (
+      !body.id ||
+      (body.action !== "COMPLETE" &&
+        body.action !== "RETURN" &&
+        body.action !== "ADD_PAYMENT")
+    ) {
       return NextResponse.json({ error: "Invalid request." }, { status: 400 });
     }
 
@@ -196,6 +247,151 @@ export async function PATCH(req: Request) {
         { error: "This record has already been resolved." },
         { status: 400 }
       );
+    }
+
+    const existingPayments: AdvancePayment[] = Array.isArray(hold.payments)
+      ? (hold.payments as AdvancePayment[])
+      : Number(hold.advance_paid ?? 0) > 0
+      ? [
+          {
+            id: `pay_init_${hold.id}`,
+            amount: Number(hold.advance_paid),
+            note: "Initial advance",
+            employeeId: hold.employee_id ? String(hold.employee_id) : "",
+            employeeName: String(hold.employee_name || ""),
+            paidAt: String(hold.created_at),
+          },
+        ]
+      : [];
+
+    if (body.action === "ADD_PAYMENT") {
+      const paymentAmount = Math.max(0, Number(body.paymentAmount ?? 0) || 0);
+      if (paymentAmount <= 0) {
+        return NextResponse.json(
+          { error: "Payment amount must be greater than 0." },
+          { status: 400 }
+        );
+      }
+
+      const newPayment: AdvancePayment = {
+        id: `pay_${crypto.randomUUID()}`,
+        amount: paymentAmount,
+        note: (body.paymentNote || "").trim() || "Installment",
+        employeeId: user.id,
+        employeeName: user.name,
+        paidAt: new Date().toISOString(),
+      };
+
+      const updatedPayments = [...existingPayments, newPayment];
+      const totalPrice = Number(hold.unit_price) * Number(hold.quantity);
+      const newTotalPaid = Number(hold.advance_paid ?? 0) + paymentAmount;
+
+      // Not yet fully paid -> save installment & return updated hold
+      if (newTotalPaid < totalPrice - 0.009) {
+        let { data: updated, error } = await admin
+          .from("stock_holds")
+          .update({
+            advance_paid: newTotalPaid,
+            payments: updatedPayments,
+          })
+          .eq("id", hold.id)
+          .select("*")
+          .single();
+
+        if (error && error.message?.includes("payments")) {
+          const fallback = await admin
+            .from("stock_holds")
+            .update({ advance_paid: newTotalPaid })
+            .eq("id", hold.id)
+            .select("*")
+            .single();
+          updated = fallback.data;
+          error = fallback.error;
+        }
+
+        if (error || !updated) {
+          return NextResponse.json(
+            { error: error?.message || "Failed to record payment." },
+            { status: 400 }
+          );
+        }
+
+        return NextResponse.json({
+          hold: mapRow(updated as Record<string, unknown>),
+          autoCompleted: false,
+        });
+      }
+
+      // 100% paid -> automatically finalize sale & create receipt
+      const supabase = await createSupabaseServerClient();
+      if (!supabase) {
+        return NextResponse.json(
+          { error: "Supabase is not configured." },
+          { status: 500 }
+        );
+      }
+
+      const { data: receiptId, error: rpcError } = await supabase.rpc(
+        "finalize_sale",
+        {
+          p_client_name: hold.client_name,
+          p_discount: 0,
+          p_promo: 0,
+          p_items: [
+            {
+              productId: hold.product_id,
+              quantity: Number(hold.quantity),
+              soldPrice: Number(hold.unit_price),
+            },
+          ],
+        }
+      );
+
+      if (rpcError || !receiptId) {
+        return NextResponse.json(
+          { error: rpcError?.message || "Failed to finalize sale." },
+          { status: 400 }
+        );
+      }
+
+      await admin
+        .from("receipts")
+        .update({ client_phone: hold.client_phone })
+        .eq("id", receiptId as string);
+
+      let { data: updated } = await admin
+        .from("stock_holds")
+        .update({
+          status: "COMPLETED",
+          advance_paid: totalPrice,
+          payments: updatedPayments,
+          receipt_id: receiptId as string,
+          resolved_at: new Date().toISOString(),
+        })
+        .eq("id", hold.id)
+        .select("*")
+        .single();
+
+      if (!updated) {
+        const fallback = await admin
+          .from("stock_holds")
+          .update({
+            status: "COMPLETED",
+            advance_paid: totalPrice,
+            receipt_id: receiptId as string,
+            resolved_at: new Date().toISOString(),
+          })
+          .eq("id", hold.id)
+          .select("*")
+          .single();
+        updated = fallback.data;
+      }
+
+      return NextResponse.json({
+        hold: updated ? mapRow(updated as Record<string, unknown>) : null,
+        receiptId,
+        autoCompleted: true,
+      });
     }
 
     if (body.action === "RETURN") {

@@ -59,12 +59,14 @@ create table if not exists public.products (
   taxed_price numeric(12,2) not null check (taxed_price >= 0),
   image_url text not null default '',
   image_urls jsonb not null default '[]'::jsonb,
+  variants jsonb not null default '[]'::jsonb,
   is_archived boolean not null default false,
   created_at timestamptz not null default timezone('utc', now()),
   updated_at timestamptz not null default timezone('utc', now())
 );
 
 alter table public.products add column if not exists image_urls jsonb not null default '[]'::jsonb;
+alter table public.products add column if not exists variants jsonb not null default '[]'::jsonb;
 
 create index if not exists idx_products_barcode on public.products (barcode);
 create index if not exists idx_products_name on public.products (lower(name));
@@ -147,6 +149,7 @@ create table if not exists public.stock_holds (
   quantity integer not null check (quantity > 0),
   unit_price numeric(12,2) not null default 0 check (unit_price >= 0),
   advance_paid numeric(12,2) not null default 0 check (advance_paid >= 0),
+  payments jsonb not null default '[]'::jsonb,
   client_name text not null,
   client_phone text not null,
   notes text not null default '',
@@ -158,6 +161,8 @@ create table if not exists public.stock_holds (
 );
 
 create index if not exists idx_stock_holds_active on public.stock_holds (hold_type, status);
+
+alter table public.stock_holds add column if not exists payments jsonb not null default '[]'::jsonb;
 
 -- =========================================================================
 -- ROW-LEVEL SECURITY (RLS)
